@@ -9,7 +9,10 @@
 <link rel="icon" href="./icon-180.png">
 <meta name="theme-color" content="#1f6f68">
 <style>
-.xb-back{color:var(--accent);text-decoration:none;font-size:14px}
+.xtabs{gap:0;border-bottom:1px solid var(--line);margin-bottom:12px}
+.xtabs a,.xtabs span{padding:6px 14px;font-size:14px;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.xtabs .on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.presets button.xb-on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 .xb-roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px}
 @media (max-width:560px){.xb-roles{grid-template-columns:1fr}}
 .xb-roles label,.xb-lim label{display:flex;flex-direction:column;gap:3px;font-size:13px;min-width:0}
@@ -26,16 +29,24 @@
 </head>
 <body>
 <main>
+  <nav class="xtabs" aria-label="画面の切り替え"><a href="./" data-testid="tab-research">リサーチ</a><span class="on" aria-current="page" data-testid="tab-builder">アプリを作る</span></nav>
   <header class="top">
     <h1>アプリを作る</h1>
-    <nav><a class="xb-back" href="./" data-testid="link-research">リサーチに戻る</a></nav>
   </header>
 
   <section class="panel">
-    <p class="muted">作りたいアプリを書くと、複数のAIが「設計 → 作成 → 動作の確認 → 点検 → 修正」を自分たちで繰り返して仕上げます。作れるのは、ブラウザだけで動く1つのHTMLファイルのアプリです。APIキーとモデル一覧は、リサーチの画面で設定したものを使います。</p>
+    <p class="muted">作りたいアプリを書くと、複数のAIが役割を分けて「設計 → 作成 → 動作の確認 → 点検 → 修正」を自分たちで繰り返して仕上げます。作れるのは、ブラウザだけで動く1つのHTMLファイルのアプリです。APIキーとモデル一覧は、リサーチの画面で設定したものを使います。</p>
     <textarea id="bPrompt" data-testid="input-build-prompt" placeholder="例：家族の買い物リスト。品物を追加してチェックで消せる。スマホで使いやすく。"></textarea>
+    <div class="presets" role="group" aria-label="おすすめの組み合わせ">
+      <span class="muted sl">おすすめの組み合わせ</span>
+      <button data-bpreset="best" data-testid="button-bpreset-best">最高品質<small>各社の上位モデルで念入りに</small></button>
+      <button data-bpreset="balance" data-testid="button-bpreset-balance">バランス<small>品質と費用の中間</small></button>
+      <button data-bpreset="cheap" data-testid="button-bpreset-cheap">コスト重視<small>安いモデルで手早く</small></button>
+    </div>
+    <p class="muted small" id="bPresetNote" data-testid="text-bpreset-note"></p>
     <div class="xb-roles">
       <label>設計するAI <select id="bDesign" data-testid="select-build-design"></select></label>
+      <label>設計を点検するAI（なくてもよい） <select id="bSpecRev" data-testid="select-build-specrev"></select></label>
       <label>作成するAI <select id="bMaker" data-testid="select-build-maker"></select></label>
       <label>点検するAI（作成とは別の会社がおすすめ） <select id="bRev1" data-testid="select-build-rev1"></select></label>
       <label>点検するAI・2つ目（なくてもよい） <select id="bRev2" data-testid="select-build-rev2"></select></label>
@@ -92,8 +103,8 @@ function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); retur
 const PN = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
 const BASE = Object.assign({openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
   xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai'}, load('kurabe_bases', {}));
-const YEN = 150, BKEY = 'kurabe_x_builds';
-let KEYS = {}, MODELS = {}, ac = null, spent = 0, cap = 300, unknownPrice = false, current = null;
+const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg';
+let KEYS = {}, MODELS = {}, SELECTED = [], preset = '', ac = null, spent = 0, cap = 300, unknownPrice = false, current = null;
 
 // リサーチの画面が保存した設定（キーとモデル一覧）を読む。読むだけで、書き込まない
 function readKV(names) {
@@ -113,31 +124,70 @@ function readKV(names) {
   });
 }
 const label = k => { const i = k.indexOf(':'), p = k.slice(0, i), id = k.slice(i + 1); return (PN[p] || p) + ' / ' + id; };
-function fillSelect(sel, pick, allowNone) {
+const chatList = p => KEYS[p] ? (MODELS[p] || []).filter(m => m && m.chat !== false) : [];
+function fillSelect(sel, allowNone) {
   sel.textContent = '';
   if (allowNone) sel.append(el('option', {value: ''}, '使わない'));
   for (const p of Object.keys(PN)) {
-    const list = (MODELS[p] || []).filter(m => m && m.chat !== false);
-    if (!KEYS[p] || !list.length) continue;
+    const list = chatList(p);
+    if (!list.length) continue;
     const g = el('optgroup', {label: PN[p]});
     list.forEach(m => g.append(el('option', {value: p + ':' + m.id}, m.name && m.name !== m.id ? m.name + '（' + m.id + '）' : m.id)));
     sel.append(g);
   }
-  if (pick && [...sel.options].some(o => o.value === pick)) sel.value = pick;
+}
+
+// ---------- おすすめの組み合わせ ----------
+// 役割ごとに会社を分ける。モデルの格は単価を目安にする（出力の単価が高いほど上位とみなす）
+const ORDER = ['anthropic', 'openai', 'gemini', 'xai', 'deepseek', 'mistral'];
+const PRE = {best: {name: '最高品質', cap: 600, rounds: 5}, balance: {name: 'バランス', cap: 300, rounds: 3}, cheap: {name: 'コスト重視', cap: 100, rounds: 2}};
+const FIELDS = {d: '#bDesign', s: '#bSpecRev', m: '#bMaker', r1: '#bRev1', r2: '#bRev2'};
+const has = (sel, v) => [...$(sel).options].some(o => o.value === v);
+function tierPick(p, tier) {
+  const list = p ? chatList(p) : [];
+  if (!list.length) return '';
+  const pr = load('kurabe_x_prices', {});
+  const priced = list.filter(m => pr[m.id] && isFinite(pr[m.id].o)).sort((a, b) => (pr[a.id].o - pr[b.id].o) || (pr[a.id].i - pr[b.id].i));
+  if (priced.length) return p + ':' + priced[tier === 'best' ? priced.length - 1 : tier === 'cheap' ? 0 : Math.floor((priced.length - 1) / 2)].id;
+  return SELECTED.find(k => list.some(m => p + ':' + m.id === k)) || p + ':' + list[0].id;
+}
+function setRoles(v) { for (const k in FIELDS) if (has(FIELDS[k], v[k] || '')) $(FIELDS[k]).value = v[k] || ''; }
+function mark() {
+  document.querySelectorAll('[data-bpreset]').forEach(b => b.classList.toggle('xb-on', b.dataset.bpreset === preset));
+  $('#bPresetNote').textContent = preset ? '「' + PRE[preset].name + '」の組み合わせです。モデルは単価を目安に選んでいます（高いほど上位とみなします）。下の欄で個別に変えられます。' : 'カスタム（個別に選んだ組み合わせ）です。';
+}
+function saveCfg() {
+  const v = {}; for (const k in FIELDS) v[k] = $(FIELDS[k]).value;
+  try { localStorage.setItem(CKEY, JSON.stringify({preset, v, cap: $('#bCap').value, rounds: $('#bRounds').value})); } catch (e) {}
+}
+function applyPreset(name) {
+  const av = ORDER.filter(p => chatList(p).length), P1 = av[0], P2 = av[1] || P1, P3 = av[2] || '';
+  const v = name === 'best' ? {d: tierPick(P2, 'best'), s: tierPick(P3 || (P2 !== P1 ? P1 : ''), 'best'), m: tierPick(P1, 'best'), r1: tierPick(P2, 'best'), r2: tierPick(P3, 'best')}
+    : name === 'cheap' ? {d: tierPick(P1, 'cheap'), s: '', m: tierPick(P1, 'cheap'), r1: tierPick(P2, 'cheap'), r2: ''}
+    : {d: tierPick(P2, 'mid'), s: '', m: tierPick(P1, 'mid'), r1: tierPick(P2, 'mid'), r2: tierPick(P3, 'cheap')};
+  setRoles(v); $('#bCap').value = PRE[name].cap; $('#bRounds').value = PRE[name].rounds;
+  preset = name; mark(); saveCfg();
+}
+function restore(c) {
+  if (!c || typeof c !== 'object' || !c.v) return false;
+  for (const k in FIELDS) if (!has(FIELDS[k], c.v[k] || '')) return false;
+  setRoles(c.v); $('#bCap').value = c.cap; $('#bRounds').value = c.rounds;
+  preset = PRE[c.preset] ? c.preset : ''; mark(); return true;
 }
 async function init() {
   const kv = await readKV(['keys', 'models', 'selected']);
   KEYS = kv.keys || {}; MODELS = kv.models || {};
-  const sel = Array.isArray(kv.selected) ? kv.selected : [];
-  const first = sel[0] || '';
-  const other = sel.find(k => k.split(':')[0] !== first.split(':')[0]) || '';
-  fillSelect($('#bDesign'), first); fillSelect($('#bMaker'), first); fillSelect($('#bRev1'), other || first); fillSelect($('#bRev2'), '', true);
+  SELECTED = Array.isArray(kv.selected) ? kv.selected : [];
+  fillSelect($('#bDesign')); fillSelect($('#bSpecRev'), true); fillSelect($('#bMaker')); fillSelect($('#bRev1')); fillSelect($('#bRev2'), true);
   if (!$('#bMaker').options.length) {
     $('#bStart').disabled = true;
+    document.querySelectorAll('[data-bpreset]').forEach(b => { b.disabled = true; });
     $('#bStatus').textContent = '先にリサーチの画面の「設定」でAPIキーを入れ、モデル一覧を取得してください。';
-  }
+  } else if (!restore(load(CKEY, null))) applyPreset('balance');
   renderList();
 }
+document.querySelectorAll('[data-bpreset]').forEach(b => { b.onclick = () => applyPreset(b.dataset.bpreset); });
+Object.values(FIELDS).concat(['#bCap', '#bRounds']).forEach(s => { $(s).addEventListener('change', () => { preset = ''; mark(); saveCfg(); }); });
 
 // ---------- AIの呼び出し ----------
 function priceUsd(model, u) {
@@ -233,6 +283,7 @@ function mech(html) {
 
 // ---------- 指示文 ----------
 const SYS_DESIGN = 'あなたはアプリの設計者です。利用者の希望を、ブラウザだけで動く「1つのHTMLファイル」のアプリの仕様書にしてください。利用者に質問はせず、あいまいな点は妥当な仮定を置いてください。サーバーや外部サービスが必要な機能は入れず、代わりの形を提案してください。出力は日本語で、次の見出しだけにします。「概要」「画面」「機能」「合格の条件（確かめられる形で5個前後）」「置いた仮定」。コードは書きません。';
+const SYS_SPECREV = 'あなたは仕様書の点検者です。利用者の希望と仕様書を読み、作り始める前に直すべき問題を挙げてください。観点は、希望が抜けていないか、1つのHTMLファイルだけでは作れない機能がないか、合格の条件が確かめられる形か、矛盾がないか。確かでない指摘はしません。出力は1行に1件で、行の先頭に [必須]（直さないと作れない・希望に合わない）、[推奨]、[好み] のどれかを付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書きます。仕様書の書き直しはしません。';
 const SYS_MAKER = 'あなたはアプリの作成者です。仕様書どおりに動くアプリを、1つのHTMLファイルで書いてください。決まり：CSSとJavaScriptはファイルの中に書く。外部のファイル・ライブラリ・フォント・画像・通信は使わない。APIキーや個人情報を書かない。画面の文言は日本語。幅390pxのスマホでも崩れない。localStorage は try/catch で囲み、使えないときはメモリ上の値で動き続ける。alert / confirm / prompt は使わない。出力は、完成したHTML全体を ```html で始まるコードブロック1つだけにし、説明文は書かない。';
 const SYS_REVIEW = 'あなたはアプリの点検者です。仕様書、HTMLのコード、実行時に出たエラーの記録を読み、問題を挙げてください。観点は、仕様どおりか、動かない箇所がないか、安全か、スマホ幅で使えるか。コードの書き方の好みは問題にしません。確かでない指摘はしません。出力は1行に1件で、行の先頭に [必須]（直さないと使えない）、[推奨]、[好み] のどれかを付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書きます。直したコードは書きません。';
 const fence = h => '```html\n' + h + '\n```';
@@ -270,6 +321,15 @@ async function run(cfg) {
   let html = '', issues = [], checked = false;
   try {
     current.spec = await step('設計', label(cfg.design), () => callAI(cfg.design, SYS_DESIGN, cfg.prompt));
+    if (cfg.specrev) {
+      guard();
+      const t = await step('設計の点検', label(cfg.specrev), () => callAI(cfg.specrev, SYS_SPECREV, '利用者の希望：\n' + cfg.prompt + '\n\n仕様書：\n' + current.spec));
+      const m = musts(t);
+      if (m.length) {
+        guard();
+        current.spec = await step('設計の見直し', label(cfg.design), () => callAI(cfg.design, SYS_DESIGN, cfg.prompt + '\n\n前の仕様書：\n' + current.spec + '\n\n点検で出た問題（これを直した仕様書を、全体を書き直して出力する）：\n' + m.map(x => '- ' + x).join('\n')));
+      }
+    }
     html = await make(cfg.maker, '作成', '仕様書：\n' + current.spec);
     let prev = '';
     for (let round = 0; ; round++) {
@@ -346,14 +406,14 @@ $('#bStart').onclick = () => {
   const box = $('#bConfirm'), prompt = $('#bPrompt').value.trim();
   if (!prompt) { $('#bStatus').textContent = '作りたいアプリの説明を入力してください。'; return; }
   const n = (x, d, lo, hi) => { const v = Number(x.value); return isFinite(v) && x.value !== '' ? Math.min(hi, Math.max(lo, v)) : d; };
-  const cfg = {prompt, design: $('#bDesign').value, maker: $('#bMaker').value, reviewers: [...new Set([$('#bRev1').value, $('#bRev2').value].filter(Boolean))],
+  const cfg = {prompt, preset, design: $('#bDesign').value, specrev: $('#bSpecRev').value, maker: $('#bMaker').value, reviewers: [...new Set([$('#bRev1').value, $('#bRev2').value].filter(Boolean))],
     cap: n($('#bCap'), 300, 1, 100000), rounds: Math.round(n($('#bRounds'), 3, 0, 5))};
-  const prices = load('kurabe_x_prices', {}), used = [cfg.design, cfg.maker].concat(cfg.reviewers);
+  const prices = load('kurabe_x_prices', {}), used = [cfg.design, cfg.specrev, cfg.maker].concat(cfg.reviewers).filter(Boolean);
   const noPrice = [...new Set(used.filter(k => !prices[k.slice(k.indexOf(':') + 1)]))];
   const sameCo = cfg.reviewers.filter(k => k.split(':')[0] === cfg.maker.split(':')[0]);
-  const calls = 2 + (cfg.rounds + 1) * cfg.reviewers.length + cfg.rounds;
+  const calls = 2 + (cfg.specrev ? 2 : 0) + (cfg.rounds + 1) * cfg.reviewers.length + cfg.rounds;
   box.textContent = '';
-  box.append(el('div', null, '次の内容で作り始めます。設計：' + label(cfg.design) + ' ／ 作成：' + label(cfg.maker) + ' ／ 点検：' + (cfg.reviewers.map(label).join('、') || 'なし') +
+  box.append(el('div', null, '次の内容で作り始めます（' + (preset ? PRE[preset].name : 'カスタム') + '）。設計：' + label(cfg.design) + (cfg.specrev ? ' ／ 設計の点検：' + label(cfg.specrev) : '') + ' ／ 作成：' + label(cfg.maker) + ' ／ 点検：' + (cfg.reviewers.map(label).join('、') || 'なし') +
     '。費用の上限 ' + yen(cfg.cap) + '、修正は最大' + cfg.rounds + '回、AIの呼び出しは最大' + calls + '回ほどです。'));
   if (noPrice.length) box.append(el('div', {class: 'err'}, '単価が分からないモデルがあります（' + noPrice.map(label).join('、') + '）。この分は費用の上限が働きません。リサーチの画面で「設定」を一度開くと、単価を読み取ります。'));
   if (sameCo.length) box.append(el('div', {class: 'muted'}, '点検するAIが作成と同じ会社です。別の会社にすると、見落としに気づきやすくなります。'));
