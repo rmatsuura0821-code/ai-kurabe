@@ -39,9 +39,9 @@
     <textarea id="bPrompt" data-testid="input-build-prompt" placeholder="例：家族の買い物リスト。品物を追加してチェックで消せる。スマホで使いやすく。"></textarea>
     <div class="presets" role="group" aria-label="おすすめの組み合わせ">
       <span class="muted sl">おすすめの組み合わせ</span>
-      <button data-bpreset="best" data-testid="button-bpreset-best">最高品質<small>各社の上位モデルで念入りに</small></button>
-      <button data-bpreset="balance" data-testid="button-bpreset-balance">バランス<small>品質と費用の中間</small></button>
-      <button data-bpreset="cheap" data-testid="button-bpreset-cheap">コスト重視<small>安いモデルで手早く</small></button>
+      <button data-bpreset="best" data-testid="button-bpreset-best">最高品質<small>各社の最新の最上位で念入りに</small></button>
+      <button data-bpreset="balance" data-testid="button-bpreset-balance">バランス<small>最新世代の中位モデル</small></button>
+      <button data-bpreset="cheap" data-testid="button-bpreset-cheap">コスト重視<small>最新世代の安いモデルで手早く</small></button>
     </div>
     <p class="muted small" id="bPresetNote" data-testid="text-bpreset-note"></p>
     <div class="xb-roles">
@@ -104,7 +104,7 @@ const PN = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok'
 const BASE = Object.assign({openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
   xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai'}, load('kurabe_bases', {}));
 const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg';
-let KEYS = {}, MODELS = {}, SELECTED = [], preset = '', ac = null, spent = 0, cap = 300, unknownPrice = false, current = null;
+let KEYS = {}, MODELS = {}, preset = '', ac = null, spent = 0, cap = 300, unknownPrice = false, current = null;
 
 // リサーチの画面が保存した設定（キーとモデル一覧）を読む。読むだけで、書き込まない
 function readKV(names) {
@@ -123,8 +123,127 @@ function readKV(names) {
     };
   });
 }
+
+// ---------- モデルの格（リサーチの画面の「まとめて選ぶ」と同じルール。app.js を変えたら、ここも合わせる） ----------
+const TIER_WORDS = [
+  ['astra', 'fable', 'mythos', 'carbon', 'ultra'],
+  ['sol', 'opus', 'argon'],
+  ['terra', 'sonnet', 'mini', 'flash', 'hydrogen', 'small'],
+  ['luna', 'haiku', 'nano', 'lite', '8b'],
+];
+const VARIANT_RE = /(-\d{8}|-\d{4}|-\d{4}-\d{2}-\d{2}|-\d{3}|-latest|-preview(-[\d-]+)?|-exp(-[\d-]+)?|-\d{2}-\d{4}|-customtools)$/i;
+const EXTRA_NON_CHAT = /(banana|image|tts|lyria|transcribe|realtime|audio|embedding|antigravity|deep-research)/i;
+const CODE_MODEL = /(build|codestral|devstral|coder|codex)/i;
+function baseOf(id) { let b = id, prev; do { prev = b; b = b.replace(VARIANT_RE, ''); } while (b !== prev); return b; }
+function tokens(id) { return id.toLowerCase().split(/[-_.:/@\s]+/); }
+function tierOf(p, id) {
+  const w = new Set(tokens(id));
+  if (p === 'xai') {
+    if (w.has('non')) return 3;
+    if (w.has('build') || w.has('reasoning') || w.has('mini') || w.has('fast')) return 2;
+    return 1;
+  }
+  if (p === 'deepseek') return w.has('pro') ? 1 : w.has('flash') ? 3 : 2;
+  if (p === 'mistral') {
+    if (w.has('large')) return 1;
+    if (w.has('medium') || /^(codestral|devstral|magistral)/.test(id)) return 2;
+    if (w.has('small') || /^ministral/.test(id)) return 3;
+    return null;
+  }
+  if (w.has('lite')) return 3;
+  if (p === 'openai' && w.has('pro')) return 0;
+  for (let t = 0; t < TIER_WORDS.length; t++) if (TIER_WORDS[t].some(x => w.has(x))) return t;
+  if (w.has('pro')) return 1;
+  if (p === 'openai' && /^(gpt-\d|o\d)/.test(id)) return 1;
+  return null;
+}
+function verOf(p, id) {
+  let r;
+  if (p === 'openai') { if ((r = id.match(/gpt-(\d+(?:\.\d+)?)(o)?/))) return parseFloat(r[1]) - (r[2] ? 0.05 : 0); if ((r = id.match(/^o(\d+)/))) return parseInt(r[1]); }
+  if (p === 'anthropic') {
+    if ((r = id.match(/claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?=-|$)/))) return parseFloat(r[1] + '.' + (r[2] || '0'));
+    if ((r = id.match(/claude-(\d+)(?:-(\d))?-/))) return parseFloat(r[1] + '.' + (r[2] || '0'));
+  }
+  if (p === 'gemini') { if ((r = id.match(/-(\d+(?:\.\d+)?)(?=-|$)/))) return parseFloat(r[1]); }
+  if (p === 'xai') { if ((r = id.match(/^grok-(?:build-)?(\d+(?:\.\d+)?)/))) return parseFloat(r[1]); }
+  if (p === 'deepseek') { if ((r = id.match(/-v(\d+(?:\.\d+)?)/))) return parseFloat(r[1]); return 0; }
+  if (p === 'mistral') {
+    if ((r = id.match(/-(\d{2})(\d{2})$/))) return parseFloat(r[1] + '.' + r[2]);
+    if ((r = id.match(/-(\d+)-(\d+)$/))) return parseFloat(r[1] + '.' + r[2]);
+  }
+  return 0;
+}
+function genOf(p, m) {
+  const id = m.id.toLowerCase();
+  if (/-latest$/.test(id) && !/\d/.test(id.replace(/-latest$/, ''))) return {key: 'zz-alias', rank: -8};
+  const v = verOf(p, id), major = Math.floor(v + 0.1);
+  if (p === 'openai') {
+    if (/^o\d/.test(id)) return {key: 'o', rank: 4.5};
+    if (/^(chatgpt-)?gpt-\d/.test(id)) return {key: 'gpt-' + major, rank: major};
+  }
+  if (p === 'anthropic' && v) return {key: 'claude-' + major, rank: major};
+  if (p === 'gemini') {
+    if (/^gemini-omni/.test(id)) return {key: 'omni', rank: -1};
+    if (/^gemma/.test(id)) return {key: 'gemma', rank: -2};
+    if (/^gemini-\d/.test(id)) return {key: 'gemini-' + major, rank: major};
+  }
+  if (p === 'xai' && /^grok/.test(id)) return {key: 'grok-' + major, rank: major};
+  if (p === 'deepseek') return {key: 'deepseek', rank: 1};
+  if (p === 'mistral') {
+    if (/^(codestral|devstral)/.test(id)) return {key: 'mistral-code', rank: 0.5};
+    if (/^(mistral|ministral|magistral|pixtral)/.test(id)) return {key: 'mistral', rank: 1};
+  }
+  return {key: 'zz-misc', rank: -7};
+}
+function lineOf(m) {
+  const t = tokens(baseOf(m.id)).filter(x => !/^\d+(\.\d+)?o?$/.test(x) && x !== 'chatgpt');
+  return t.join('-') || m.id;
+}
+const chatList = p => KEYS[p] ? (MODELS[p] || []).filter(m => m && m.id && m.chat !== false && !EXTRA_NON_CHAT.test(m.id)) : [];
+function organize(p) {
+  const gens = new Map();
+  for (const m of chatList(p)) {
+    const g = genOf(p, m);
+    if (!gens.has(g.key)) gens.set(g.key, Object.assign({lines: new Map()}, g));
+    const G = gens.get(g.key), ln = lineOf(m);
+    if (!G.lines.has(ln)) G.lines.set(ln, []);
+    G.lines.get(ln).push(m);
+  }
+  const families = [...gens.values()].map(G => {
+    const groups = [...G.lines.values()].map(ms => {
+      ms.sort((a, b) => (verOf(p, b.id) - verOf(p, a.id)) || (Number(VARIANT_RE.test(a.id)) - Number(VARIANT_RE.test(b.id))) || ((b.created || 0) - (a.created || 0)) || a.id.length - b.id.length);
+      return {main: ms[0], tier: G.key.startsWith('zz') ? null : tierOf(p, ms[0].id)};
+    });
+    groups.sort((a, b) => ((a.tier ?? 9) - (b.tier ?? 9)) || (verOf(p, b.main.id) - verOf(p, a.main.id)) || a.main.id.localeCompare(b.main.id));
+    return {key: G.key, rank: G.rank, groups};
+  });
+  families.sort((a, b) => b.rank - a.rank);
+  return families;
+}
+function priceRec(id) { const pr = load('kurabe_x_prices', {}); return pr[id] || pr[baseOf(id)] || null; }
+// kind: flagship＝最新世代の最上位 / balance＝最新世代の中位 / cheap＝最新世代でいちばん安い（リサーチの「最安値」は全世代から選ぶが、ここは最新世代に限る）
+function presetPick(p, kind) {
+  const fams = organize(p).filter(F => !F.key.startsWith('zz'));
+  const latest = fams.find(F => F.rank >= 0) || fams[0];
+  if (!latest) return null;
+  const pref = gs => { const st = gs.filter(g => !/preview|exp/i.test(g.main.id)); return st.length ? st : gs; };
+  const ranked = pref(latest.groups.filter(g => g.tier != null && !CODE_MODEL.test(g.main.id)));
+  if (!ranked.length) return latest.groups[0].main.id;
+  if (kind === 'flagship') return ranked[0].main.id;
+  if (kind === 'cheap') {
+    const blend = g => { const x = priceRec(g.main.id); return x && isFinite(x.i) && isFinite(x.o) ? x.i + x.o * 3 : Infinity; };
+    const priced = ranked.filter(g => blend(g) < Infinity);
+    return (priced.length ? priced.reduce((a, b) => blend(b) < blend(a) ? b : a) : ranked[ranked.length - 1]).main.id;
+  }
+  return (ranked.find(g => g.tier === 2) || ranked.find(g => g.tier === 1) || ranked[Math.floor(ranked.length / 2)]).main.id;
+}
+function tierPick(p, kind) {
+  if (!p) return '';
+  const id = presetPick(p, kind), first = chatList(p)[0];
+  return id ? p + ':' + id : first ? p + ':' + first.id : '';
+}
+
 const label = k => { const i = k.indexOf(':'), p = k.slice(0, i), id = k.slice(i + 1); return (PN[p] || p) + ' / ' + id; };
-const chatList = p => KEYS[p] ? (MODELS[p] || []).filter(m => m && m.chat !== false) : [];
 function fillSelect(sel, allowNone) {
   sel.textContent = '';
   if (allowNone) sel.append(el('option', {value: ''}, '使わない'));
@@ -137,24 +256,15 @@ function fillSelect(sel, allowNone) {
   }
 }
 
-// ---------- おすすめの組み合わせ ----------
-// 役割ごとに会社を分ける。モデルの格は単価を目安にする（出力の単価が高いほど上位とみなす）
+// ---------- おすすめの組み合わせ（役割ごとに会社を分ける） ----------
 const ORDER = ['anthropic', 'openai', 'gemini', 'xai', 'deepseek', 'mistral'];
 const PRE = {best: {name: '最高品質', cap: 600, rounds: 5}, balance: {name: 'バランス', cap: 300, rounds: 3}, cheap: {name: 'コスト重視', cap: 100, rounds: 2}};
 const FIELDS = {d: '#bDesign', s: '#bSpecRev', m: '#bMaker', r1: '#bRev1', r2: '#bRev2'};
 const has = (sel, v) => [...$(sel).options].some(o => o.value === v);
-function tierPick(p, tier) {
-  const list = p ? chatList(p) : [];
-  if (!list.length) return '';
-  const pr = load('kurabe_x_prices', {});
-  const priced = list.filter(m => pr[m.id] && isFinite(pr[m.id].o)).sort((a, b) => (pr[a.id].o - pr[b.id].o) || (pr[a.id].i - pr[b.id].i));
-  if (priced.length) return p + ':' + priced[tier === 'best' ? priced.length - 1 : tier === 'cheap' ? 0 : Math.floor((priced.length - 1) / 2)].id;
-  return SELECTED.find(k => list.some(m => p + ':' + m.id === k)) || p + ':' + list[0].id;
-}
 function setRoles(v) { for (const k in FIELDS) if (has(FIELDS[k], v[k] || '')) $(FIELDS[k]).value = v[k] || ''; }
 function mark() {
   document.querySelectorAll('[data-bpreset]').forEach(b => b.classList.toggle('xb-on', b.dataset.bpreset === preset));
-  $('#bPresetNote').textContent = preset ? '「' + PRE[preset].name + '」の組み合わせです。モデルは単価を目安に選んでいます（高いほど上位とみなします）。下の欄で個別に変えられます。' : 'カスタム（個別に選んだ組み合わせ）です。';
+  $('#bPresetNote').textContent = preset ? '「' + PRE[preset].name + '」の組み合わせです。モデルは、リサーチの「まとめて選ぶ」と同じルールで各社の最新世代から選んでいます。下の欄で個別に変えられます。' : 'カスタム（個別に選んだ組み合わせ）です。';
 }
 function saveCfg() {
   const v = {}; for (const k in FIELDS) v[k] = $(FIELDS[k]).value;
@@ -162,22 +272,22 @@ function saveCfg() {
 }
 function applyPreset(name) {
   const av = ORDER.filter(p => chatList(p).length), P1 = av[0], P2 = av[1] || P1, P3 = av[2] || '';
-  const v = name === 'best' ? {d: tierPick(P2, 'best'), s: tierPick(P3 || (P2 !== P1 ? P1 : ''), 'best'), m: tierPick(P1, 'best'), r1: tierPick(P2, 'best'), r2: tierPick(P3, 'best')}
+  const v = name === 'best' ? {d: tierPick(P2, 'flagship'), s: tierPick(P3 || (P2 !== P1 ? P1 : ''), 'flagship'), m: tierPick(P1, 'flagship'), r1: tierPick(P2, 'flagship'), r2: tierPick(P3, 'flagship')}
     : name === 'cheap' ? {d: tierPick(P1, 'cheap'), s: '', m: tierPick(P1, 'cheap'), r1: tierPick(P2, 'cheap'), r2: ''}
-    : {d: tierPick(P2, 'mid'), s: '', m: tierPick(P1, 'mid'), r1: tierPick(P2, 'mid'), r2: tierPick(P3, 'cheap')};
+    : {d: tierPick(P2, 'balance'), s: '', m: tierPick(P1, 'balance'), r1: tierPick(P2, 'balance'), r2: tierPick(P3, 'cheap')};
   setRoles(v); $('#bCap').value = PRE[name].cap; $('#bRounds').value = PRE[name].rounds;
   preset = name; mark(); saveCfg();
 }
 function restore(c) {
   if (!c || typeof c !== 'object' || !c.v) return false;
+  if (PRE[c.preset]) { applyPreset(c.preset); return true; }   // おすすめのままなら、新しいモデルに自動で追従する
   for (const k in FIELDS) if (!has(FIELDS[k], c.v[k] || '')) return false;
   setRoles(c.v); $('#bCap').value = c.cap; $('#bRounds').value = c.rounds;
-  preset = PRE[c.preset] ? c.preset : ''; mark(); return true;
+  preset = ''; mark(); return true;
 }
 async function init() {
-  const kv = await readKV(['keys', 'models', 'selected']);
+  const kv = await readKV(['keys', 'models']);
   KEYS = kv.keys || {}; MODELS = kv.models || {};
-  SELECTED = Array.isArray(kv.selected) ? kv.selected : [];
   fillSelect($('#bDesign')); fillSelect($('#bSpecRev'), true); fillSelect($('#bMaker')); fillSelect($('#bRev1')); fillSelect($('#bRev2'), true);
   if (!$('#bMaker').options.length) {
     $('#bStart').disabled = true;
@@ -191,7 +301,7 @@ Object.values(FIELDS).concat(['#bCap', '#bRounds']).forEach(s => { $(s).addEvent
 
 // ---------- AIの呼び出し ----------
 function priceUsd(model, u) {
-  const p = load('kurabe_x_prices', {})[model];
+  const p = priceRec(model);
   if (!p) return null;
   const after = p.u && Date.now() > p.u && p.ai != null;
   return ((u.in || 0) * (after ? p.ai : p.i) + (u.out || 0) * (after ? p.ao : p.o)) / 1e6;
@@ -408,8 +518,8 @@ $('#bStart').onclick = () => {
   const n = (x, d, lo, hi) => { const v = Number(x.value); return isFinite(v) && x.value !== '' ? Math.min(hi, Math.max(lo, v)) : d; };
   const cfg = {prompt, preset, design: $('#bDesign').value, specrev: $('#bSpecRev').value, maker: $('#bMaker').value, reviewers: [...new Set([$('#bRev1').value, $('#bRev2').value].filter(Boolean))],
     cap: n($('#bCap'), 300, 1, 100000), rounds: Math.round(n($('#bRounds'), 3, 0, 5))};
-  const prices = load('kurabe_x_prices', {}), used = [cfg.design, cfg.specrev, cfg.maker].concat(cfg.reviewers).filter(Boolean);
-  const noPrice = [...new Set(used.filter(k => !prices[k.slice(k.indexOf(':') + 1)]))];
+  const used = [cfg.design, cfg.specrev, cfg.maker].concat(cfg.reviewers).filter(Boolean);
+  const noPrice = [...new Set(used.filter(k => !priceRec(k.slice(k.indexOf(':') + 1))))];
   const sameCo = cfg.reviewers.filter(k => k.split(':')[0] === cfg.maker.split(':')[0]);
   const calls = 2 + (cfg.specrev ? 2 : 0) + (cfg.rounds + 1) * cfg.reviewers.length + cfg.rounds;
   box.textContent = '';
