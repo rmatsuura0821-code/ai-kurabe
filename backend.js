@@ -919,7 +919,7 @@ async function* streamMistral(c, key, model, prompt, search = true, o = {}) {
   if (num(o.temperature) != null) cbody.temperature = num(o.temperature);
   if (num(o.maxOut, true)) cbody.max_tokens = num(o.maxOut, true);
   const r = await c.stream(`${BASE.mistral}/v1/chat/completions`, {headers: {Authorization: `Bearer ${key}`}, json: cbody});
-  if (r.status >= 400) { yield {error: firstErr || await errMessage(r)}; return; }
+  if (r.status >= 400) { yield {error: mistralErr(firstErr || await errMessage(r))}; return; }
   if (search) yield {note: NO_SEARCH_NOTE};
   for await (const ev of sse(r)) {
     for (const ch of ev.choices || []) {
@@ -931,12 +931,23 @@ async function* streamMistral(c, key, model, prompt, search = true, o = {}) {
   }
 }
 
+// DeepSeekは検索結果に引っぱられて中国語で答えることがあるため、質問の言語で答えるよう指示を足す
+const LANG_SYSTEM = '必ずユーザーの質問と同じ言語で回答してください。日本語の質問には日本語で答え、中国語では答えないでください。検索結果が他の言語でも、回答は質問の言語に合わせてください。' +
+  ' (Always reply in the same language as the user\'s question; for a Japanese question, reply in Japanese, never in Chinese.)';
+function withLang(o) { o = o || {}; return {...o, system: LANG_SYSTEM + (o.system ? '\n\n' + o.system : '')}; }
+// Mistralで「APIの契約がない」ときの説明
+function mistralErr(msg) {
+  if (/subscription|no api plan|upgrade to activate|activate your api/i.test(msg || ''))
+    return 'MistralのアカウントでAPIの利用がまだ有効になっていません（' + msg + '）。admin.mistral.ai の「Subscriptions → Billing」で支払い方法を登録して従量課金（Pay-as-you-go）を有効にすると使えます。使わない場合は、比べるモデルからMistralを外してください。';
+  return msg;
+}
+
 const STREAMERS = {
   openai: (c, k, m, p, s, o, d, sig) => streamOpenAI(c, k, m, p, s, o, d, sig),
   anthropic: (c, k, m, p, s, o, d) => streamAnthropic(c, k, m, p, s, o, d),
   gemini: (c, k, m, p, s, o) => streamGemini(c, k, m, p, s, o),
   xai: (c, k, m, p, s, o, d, sig) => streamOpenAI(c, k, m, p, s, o, false, sig, BASE.xai, 'xai'),
-  deepseek: (c, k, m, p, s, o, d, sig) => streamOpenAI(c, k, m, p, s, o, false, sig, BASE.deepseek, 'deepseek'),
+  deepseek: (c, k, m, p, s, o, d, sig) => streamOpenAI(c, k, m, p, s, withLang(o), false, sig, BASE.deepseek, 'deepseek'),
   mistral: (c, k, m, p, s, o) => streamMistral(c, k, m, p, s, o),
 };
 
