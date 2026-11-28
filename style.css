@@ -257,3 +257,13 @@ mark.uniq{background:#fff1a8;color:inherit;border-radius:3px;padding:0 1px}
 .syncst{margin-left:4px}
 .syncst.ok{color:#1f6f68}.syncst.err{color:#b42318}
 @media (max-width:560px){.sync{grid-template-columns:1fr}.sync label{margin-top:4px}}
+/* Web版: ヘルプ */
+#helpQ{min-height:110px;margin-top:8px}
+#helpModel{max-width:min(100%,320px)}
+.helprecent{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.helprecent button{font-size:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;padding:4px 10px}
+.helpout{margin-top:12px;overflow-wrap:anywhere}
+.helpout:empty{display:none}
+.helpout .meta{font-size:12px;margin-top:8px}
+button.link.helpme{font-size:12px;padding:0 4px;margin-left:4px;white-space:nowrap}
+

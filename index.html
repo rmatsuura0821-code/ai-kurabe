@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AIモデル くらべ</title>
 <meta name="description" content="OpenAI・Claude・Gemini・Grok・DeepSeek・Mistralに同じ質問を送り、回答を並べて比べる個人用ツール">
-<link rel="stylesheet" href="./style.css?v=w2">
+<link rel="stylesheet" href="./style.css?v=w3">
 <script>window.__API_BASE__ = '';</script>
 <link rel="manifest" href="./manifest.json">
 <link rel="apple-touch-icon" href="./icon-180.png">
@@ -24,6 +24,7 @@
     <nav>
       <button id="trendsBtn" data-testid="button-trends">傾向</button>
       <button id="historyBtn" data-testid="button-history">履歴</button>
+      <button id="helpBtn" data-testid="button-help">ヘルプ</button>
       <button id="setupBtn" data-testid="button-setup">設定 <span class="muted" id="setupInfo"></span><span class="muted" id="advInfo"></span></button>
     </nav>
   </header>
@@ -135,6 +136,22 @@
     <div id="tOut"></div>
   </section>
 
+
+  <section id="help" class="panel" hidden data-testid="section-help">
+    <h2>ヘルプ（AIでエラーを調べる）</h2>
+    <p class="muted">エラーの文面や困っていることを入れると、選んだAIがこのアプリの仕組みと各社の最新情報をふまえて、原因と直し方を調べます。エラーの横の「AIで調べる」からも開けます。APIキーやトークンは送られません（1回あたり数円ほどかかります）。</p>
+    <div id="helpRecent" class="helprecent" data-testid="list-help-recent"></div>
+    <textarea id="helpQ" data-testid="input-help" placeholder="例：Mistralで「You need a subscription to access this API.」と出て進めない"></textarea>
+    <div class="row">
+      <label class="muted">使うAI <select id="helpModel" data-testid="select-help-model"></select></label>
+      <label class="muted"><input type="checkbox" id="helpSearch" checked data-testid="toggle-help-search"> Web検索</label>
+      <button class="primary" id="helpRun" data-testid="button-help-run">AIで調べる</button>
+      <button id="helpStop" disabled data-testid="button-help-stop">停止</button>
+      <span class="muted" id="helpStatus" data-testid="status-help"></span>
+    </div>
+    <div id="helpOut" class="helpout" data-testid="text-help-answer"></div>
+  </section>
+
   <section id="history" class="panel" hidden>
     <h2>履歴</h2>
     <ul id="runList" class="runs"></ul>
@@ -177,7 +194,7 @@
   <section id="judge" class="panel judge" hidden data-testid="section-judge"></section>
   <section id="synth" class="panel" hidden data-testid="section-synth"></section>
 </main>
-<script src="./backend.js?v=w2"></script>
-<script src="./app.js?v=w2"></script>
+<script src="./backend.js?v=w3"></script>
+<script src="./app.js?v=w3"></script>
 </body>
 </html>
