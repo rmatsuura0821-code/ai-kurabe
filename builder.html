@@ -20,6 +20,9 @@
 #bVer{width:auto;max-width:100%}
 .xb-lim{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px}
 .xb-lim label{width:9em}
+.xb-opts{margin-top:10px;font-size:13px}
+.xb-opts summary{cursor:pointer}
+.xb-opts label{display:flex;gap:6px;align-items:flex-start;margin-top:6px}
 .xb-box{margin-top:10px;padding:10px 12px;border:1px solid var(--accent);border-radius:10px;font-size:13.5px}
 .xb-step{border:1px solid var(--line);border-radius:10px;padding:6px 12px;margin-top:8px}
 .xb-step summary{cursor:pointer;font-size:14px}
@@ -28,6 +31,7 @@
 .xb-list{margin:4px 0 8px;padding-left:1.3em;font-size:13.5px}
 .xb-recs{list-style:none;padding-left:0}
 .xb-recs label{display:flex;gap:6px;align-items:flex-start}
+#bPause textarea{width:100%;margin-top:6px}
 #bFrame{display:block;width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#fff;margin-top:10px}
 #bIssues{margin:6px 0 0;padding-left:1.3em;font-size:13.5px}
 #bMoreBox{margin-top:12px}
@@ -61,13 +65,21 @@
       <label>費用の上限（円） <input type="number" id="bCap" min="1" step="10" value="300" inputmode="numeric" data-testid="input-build-cap"></label>
       <label>修正の最大回数 <input type="number" id="bRounds" min="0" max="5" step="1" value="3" inputmode="numeric" data-testid="input-build-rounds"></label>
     </div>
+    <details class="xb-opts" data-testid="details-build-opts">
+      <summary>くわしい設定</summary>
+      <label><input type="checkbox" id="oAsk" data-testid="check-build-ask"> 作る前に、設計するAIからの質問に答える</label>
+      <label><input type="checkbox" id="oEdit" data-testid="check-build-edit"> 仕様書を自分で確かめて、直してから作る</label>
+      <label><input type="checkbox" id="oTwo" data-testid="check-build-two"> 2つの案を作って、よいほうを選ぶ（別の会社のAIにも作らせるため、費用が増えます）</label>
+      <label><input type="checkbox" id="oArb" data-testid="check-build-arb"> 点検するAIの意見が割れたら、設計するAIが判断する</label>
+      <label><input type="checkbox" id="oFb" data-testid="check-build-fb"> エラーのとき、別の会社の同じ格のモデルに1回だけ切り替える</label>
+    </details>
     <div class="row">
       <button class="primary" id="bStart" data-testid="button-build-start">作り始める</button>
       <button id="bStop" disabled data-testid="button-build-stop">停止</button>
       <span class="muted" id="bStatus" data-testid="status-build"></span>
     </div>
     <div class="xb-box" id="bConfirm" data-testid="box-build-confirm" style="display:none"></div>
-    <p class="muted small">作成中はこのページを開いたままにしてください。費用は概算で、各社の請求額とは一致しません。</p>
+    <p class="muted small">作成中はこのページを表示したままにしてください。iPhoneでは、画面を消したり、ほかのアプリやタブに切り替えたりすると、通信が切れることがあります。費用は概算で、各社の請求額とは一致しません。</p>
     <div class="row">
       <button class="link" id="bDiag" data-testid="button-build-diag">診断情報をコピー</button>
       <span class="muted small" id="bDiagMsg" data-testid="text-build-diag-msg"></span>
@@ -92,6 +104,7 @@
       <button id="bDownload" data-testid="button-build-download">HTMLファイルを保存</button>
       <button id="bCopy" data-testid="button-build-copy">コードをコピー</button>
       <button id="bWidth" data-testid="button-build-width">スマホ幅で見る</button>
+      <button id="bRecheck" data-testid="button-build-recheck" style="display:none">確認と点検をやり直す</button>
       <span class="muted" id="bOutMsg" data-testid="text-build-outmsg"></span>
     </div>
     <div class="row" id="bVerRow" style="display:none">
@@ -111,6 +124,7 @@
 
   <section class="panel" id="bProg" style="display:none" data-testid="section-build-progress">
     <h2>進み具合</h2>
+    <div class="xb-box" id="bPause" data-testid="box-build-pause" style="display:none"></div>
     <div id="bLog"></div>
   </section>
 
@@ -135,10 +149,12 @@ function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); retur
 const PN = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
 const BASE = Object.assign({openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
   xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai'}, load('kurabe_bases', {}));
-const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg', VER = '2026-11-28e';
+const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg', OKEY = 'kurabe_x_bopt', VER = '2026-11-29b';
 const TIMEOUT = 600000, MAXOUT = 32000;   // 1回の呼び出しで待つ時間（10分）と、出力の長さの上限
 let KEYS = {}, MODELS = {}, preset = '', ac = null, spent = 0, cap = 300, unknownPrice = false, current = null, diag = [];
 let view = '', busy = false;   // view＝「表示する版」で選んだ版のコード（空なら最新）。busy＝作成中
+let base0 = 0, unk0 = false, fbOn = false;   // base0・unk0＝今回の作業より前の費用と単価不明の有無。fbOn＝エラー時の切り替えを使うか
+let wake = null;   // 作成中に画面が消えないようにする仕組み（対応している端末だけ）
 
 // リサーチの画面が保存した設定（キーとモデル一覧）を読む。読むだけで、書き込まない
 function readKV(names) {
@@ -294,6 +310,7 @@ function fillSelect(sel, allowNone) {
 const ORDER = ['anthropic', 'openai', 'gemini', 'xai', 'deepseek', 'mistral'];
 const PRE = {best: {name: '最高品質', cap: 600, rounds: 5}, balance: {name: 'バランス', cap: 300, rounds: 3}, cheap: {name: 'コスト重視', cap: 100, rounds: 2}};
 const FIELDS = {d: '#bDesign', s: '#bSpecRev', m: '#bMaker', r1: '#bRev1', r2: '#bRev2'};
+const OPTS = {ask: '#oAsk', edit: '#oEdit', two: '#oTwo', arb: '#oArb', fb: '#oFb'};
 const has = (sel, v) => [...$(sel).options].some(o => o.value === v);
 function setRoles(v) { for (const k in FIELDS) if (has(FIELDS[k], v[k] || '')) $(FIELDS[k]).value = v[k] || ''; }
 function mark() {
@@ -319,11 +336,19 @@ function restore(c) {
   setRoles(c.v); $('#bCap').value = c.cap; $('#bRounds').value = c.rounds;
   preset = ''; mark(); return true;
 }
-// 画面で選んでいる内容を、1回分の設定にまとめる
+// 画面で選んでいる内容を、1回分の設定にまとめる（o＝くわしい設定）
 function readCfg(prompt) {
   const n = (x, d, lo, hi) => { const v = Number(x.value); return isFinite(v) && x.value !== '' ? Math.min(hi, Math.max(lo, v)) : d; };
+  const o = {}; for (const k in OPTS) o[k] = $(OPTS[k]).checked;
   return {prompt, preset, design: $('#bDesign').value, specrev: $('#bSpecRev').value, maker: $('#bMaker').value, reviewers: [...new Set([$('#bRev1').value, $('#bRev2').value].filter(Boolean))],
-    cap: n($('#bCap'), 300, 1, 100000), rounds: Math.round(n($('#bRounds'), 3, 0, 5))};
+    cap: n($('#bCap'), 300, 1, 100000), rounds: Math.round(n($('#bRounds'), 3, 0, 5)), o};
+}
+// 同じ格の、別の会社のモデルを1つ選ぶ（エラー時の切り替えと、B案の作成に使う）。なければ空文字
+function fallback(key) {
+  const i = key.indexOf(':'), p = key.slice(0, i), t = tierOf(p, key.slice(i + 1).toLowerCase());
+  const kind = t == null || t === 2 ? 'balance' : t <= 1 ? 'flagship' : 'cheap';
+  for (const q of ORDER) { if (q === p || !chatList(q).length) continue; const k = tierPick(q, kind); if (k) return k; }
+  return '';
 }
 async function init() {
   const kv = await readKV(['keys', 'models']);
@@ -338,6 +363,23 @@ async function init() {
 }
 document.querySelectorAll('[data-bpreset]').forEach(b => { b.onclick = () => applyPreset(b.dataset.bpreset); });
 Object.values(FIELDS).concat(['#bCap', '#bRounds']).forEach(s => { $(s).addEventListener('change', () => { preset = ''; mark(); saveCfg(); }); });
+// くわしい設定（初期値はすべてオフ。この端末に覚える）
+(() => {
+  const o = load(OKEY, {}) || {};
+  const save = () => { const s = {}; for (const k in OPTS) s[k] = $(OPTS[k]).checked; try { localStorage.setItem(OKEY, JSON.stringify(s)); } catch (e) {} };
+  for (const k in OPTS) { const c = $(OPTS[k]); c.checked = !!o[k]; c.addEventListener('change', save); }
+})();
+
+// ---------- 作成中に画面が消えないようにする（iPhoneでは、画面が消えると通信が切れるため） ----------
+async function keepAwake() {
+  try { if (busy && navigator.wakeLock && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+function letSleep() { try { if (wake) wake.release().catch(() => {}); } catch (e) {} wake = null; }
+document.addEventListener('visibilitychange', () => {
+  if (!busy) return;
+  if (document.visibilityState === 'visible') keepAwake();
+  else note('このページが見えない状態になりました。iPhoneでは、この間に通信が切れることがあります。');
+});
 
 // ---------- AIの呼び出し ----------
 function priceUsd(model, u) {
@@ -352,6 +394,7 @@ const sleep = ms => new Promise((res, rej) => {
   const t = setTimeout(() => { ac.signal.removeEventListener('abort', stop); res(); }, ms);
   if (ac.signal.aborted) stop(); else ac.signal.addEventListener('abort', stop, {once: true});
 });
+const httpErr = (j, status) => { const e = j && j.error; const err = new Error(String((e && (e.message || e.type)) || (typeof e === 'string' && e) || (j && j.message) || ('HTTP ' + status))); err.http = status; return err; };
 // 1回分の通信。TIMEOUT を過ぎたら打ち切る（e.timeout = true）
 async function postOnce(url, headers, body) {
   const c = new AbortController(), stop = () => c.abort(); let late = false;
@@ -360,33 +403,64 @@ async function postOnce(url, headers, body) {
   try {
     const r = await fetch(url, {method: 'POST', signal: c.signal, cache: 'no-store', headers: Object.assign({'Content-Type': 'application/json'}, headers), body: JSON.stringify(body)});
     let j = null; try { j = await r.json(); } catch (e) { if (c.signal.aborted) throw e; }
-    if (!r.ok) {
-      const e = j && j.error; const msg = (e && (e.message || e.type)) || (typeof e === 'string' && e) || (j && j.message) || ('HTTP ' + r.status);
-      const err = new Error(String(msg)); err.http = r.status; throw err;
-    }
+    if (!r.ok) throw httpErr(j, r.status);
     return j || {};
   } catch (e) {
     if (late && !ac.signal.aborted) { const err = new Error('応答がありませんでした'); err.timeout = true; throw err; }
     throw e;
   } finally { clearTimeout(tm); ac.signal.removeEventListener('abort', stop); }
 }
-// 時間切れ・混雑（429 / 503 / 529）のときだけ、1回やり直す
-async function post(url, headers, body) {
+// 時間切れ・混雑（429 / 503 / 529）・通信が切れたとき（TypeError）だけ、1回やり直す
+async function retry(fn) {
   for (let n = 0; ; n++) {
-    try { return await postOnce(url, headers, body); }
+    try { return await fn(); }
     catch (e) {
       const busyErr = e && (e.http === 429 || e.http === 503 || e.http === 529);
-      if (n >= 1 || !e || !(e.timeout || busyErr)) throw e;
-      setStatus(e.timeout ? '応答がなかったため、やり直しています' : '混み合っているため、20秒待ってやり直しています');
-      if (busyErr) await sleep(20000);
+      const net = e && e.name === 'TypeError' && !e.http && !ac.signal.aborted;
+      if (n >= 1 || !e || !(e.timeout || busyErr || net)) throw e;
+      setStatus(e.timeout ? '応答がなかったため、やり直しています' : net ? '通信が切れたため、やり直しています' : '混み合っているため、20秒待ってやり直しています');
+      await sleep(busyErr ? 20000 : net ? 3000 : 0);
     }
   }
 }
+const post = (url, headers, body) => retry(() => postOnce(url, headers, body));
 // 出力の長さの上限を付けて呼ぶ。上限の指定を断られたら（400 / 422）、付けずに1回だけ呼び直す
 async function capped(url, headers, body, set) {
   const b = JSON.parse(JSON.stringify(body)); set(b);
   try { return await post(url, headers, b); }
   catch (e) { if (!e || (e.http !== 400 && e.http !== 422)) throw e; return await post(url, headers, body); }
+}
+// Claudeは、応答を少しずつ受け取る。長いコードを書く間に無通信が続いて、接続が切れるのを防ぐ
+async function claudeStream(h, body) {
+  const c = new AbortController(), stop = () => c.abort(); let late = false, text = ''; const u = {};
+  if (ac.signal.aborted) c.abort(); else ac.signal.addEventListener('abort', stop);
+  const tm = setTimeout(() => { late = true; c.abort(); }, TIMEOUT);
+  try {
+    const r = await fetch(BASE.anthropic + '/v1/messages', {method: 'POST', signal: c.signal, cache: 'no-store', headers: Object.assign({'Content-Type': 'application/json'}, h), body: JSON.stringify(Object.assign({}, body, {stream: true}))});
+    if (!r.ok) { let j = null; try { j = await r.json(); } catch (e) { if (c.signal.aborted) throw e; } throw httpErr(j, r.status); }
+    if (!r.body || !r.body.getReader) { const err = new Error('nostream'); err.nostream = true; throw err; }
+    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    const eat = line => {
+      if (line.indexOf('data:') !== 0) return;
+      let d; try { d = JSON.parse(line.slice(5)); } catch (e) { return; }
+      if (!d) return;
+      if (d.type === 'message_start' && d.message && d.message.usage) u.in = d.message.usage.input_tokens;
+      else if (d.type === 'content_block_delta' && d.delta && d.delta.type === 'text_delta') text += d.delta.text || '';
+      else if (d.type === 'message_delta' && d.usage) u.out = d.usage.output_tokens;
+      else if (d.type === 'error') { const x = d.error || {}; const err = new Error(String(x.message || x.type || '応答の途中でエラーになりました')); err.http = x.type === 'overloaded_error' ? 529 : 500; throw err; }
+    };
+    for (;;) {
+      const x = await rd.read();
+      if (x.done) break;
+      buf += dec.decode(x.value, {stream: true});
+      let i; while ((i = buf.indexOf('\n')) >= 0) { eat(buf.slice(0, i).trim()); buf = buf.slice(i + 1); }
+    }
+    eat(buf.trim());
+    return {text, u};
+  } catch (e) {
+    if (late && !ac.signal.aborted) { const err = new Error('応答がありませんでした'); err.timeout = true; throw err; }
+    throw e;
+  } finally { clearTimeout(tm); ac.signal.removeEventListener('abort', stop); }
 }
 async function callAI(key, system, user) {
   const i = key.indexOf(':'), p = key.slice(0, i), model = key.slice(i + 1), k = KEYS[p];
@@ -395,15 +469,23 @@ async function callAI(key, system, user) {
   if (p === 'anthropic') {
     const h = {'x-api-key': k, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true'};
     const body = {model, max_tokens: MAXOUT, system, messages: [{role: 'user', content: user}]};
-    let j;
-    try { j = await post(BASE.anthropic + '/v1/messages', h, body); }
+    // 少しずつ受け取れない端末では、今までどおり1回で受け取る
+    const send = async b => {
+      try { return await retry(() => claudeStream(h, b)); }
+      catch (e) {
+        if (!e || !e.nostream) throw e;
+        const j = await post(BASE.anthropic + '/v1/messages', h, b);
+        return {text: (j.content || []).filter(c => c.type === 'text').map(c => c.text || '').join(''), u: {in: (j.usage || {}).input_tokens, out: (j.usage || {}).output_tokens}};
+      }
+    };
+    let res;
+    try { res = await send(body); }
     catch (e) {
       const m = /max_tokens:\s*\d+\s*>\s*(\d+)/.exec(e.message || '') || /maximum[^\d]{0,40}(\d{4,})/.exec(e.message || '');
       if (!m) throw e;
-      body.max_tokens = parseInt(m[1], 10); j = await post(BASE.anthropic + '/v1/messages', h, body);
+      body.max_tokens = parseInt(m[1], 10); res = await send(body);
     }
-    text = (j.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('');
-    u = {in: (j.usage || {}).input_tokens, out: (j.usage || {}).output_tokens};
+    text = res.text; u = res.u;
   } else if (p === 'gemini') {
     const j = await capped(BASE.gemini + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {'x-goog-api-key': k},
       {contents: [{role: 'user', parts: [{text: user}]}], systemInstruction: {parts: [{text: system}]}}, b => { b.generationConfig = {maxOutputTokens: MAXOUT}; });
@@ -432,6 +514,17 @@ async function callAI(key, system, user) {
   if (usd == null) unknownPrice = true; else spent += usd * YEN;
   if (!text.trim()) throw new Error(label(key) + ' から本文が返ってきませんでした');
   return text;
+}
+// エラー時の切り替え（くわしい設定でオンのときだけ）。別の会社の同じ格のモデルで、1回だけ呼び直す
+async function callSafe(key, system, user) {
+  try { return await callAI(key, system, user); }
+  catch (e) {
+    const fb = fbOn && !(e && e.name === 'AbortError') ? fallback(key) : '';
+    if (!fb) throw e;
+    note(label(key) + ' がエラーになったため、' + label(fb) + ' に切り替えました（' + redact(explain(e)) + '）');
+    guard();
+    return await callAI(fb, system, user);
+  }
 }
 
 // ---------- 試しに動かす枠 ----------
@@ -467,10 +560,13 @@ function mech(html) {
 }
 
 // ---------- 指示文 ----------
+const SYS_ASK = 'あなたはアプリの設計者です。利用者の希望を読み、作り始める前に確かめておかないと作り直しになりそうな点だけを、質問にしてください。質問は多くても3つまで、1行に1つ、短く書きます。確かめる必要がなければ、最初の行に「質問なし」とだけ書きます。仕様書やコードは書きません。';
 const SYS_DESIGN = 'あなたはアプリの設計者です。利用者の希望を、ブラウザだけで動く「1つのHTMLファイル」のアプリの仕様書にしてください。利用者に質問はせず、あいまいな点は妥当な仮定を置いてください。サーバーや外部サービスが必要な機能は入れず、代わりの形を提案してください。出力は日本語で、次の見出しだけにします。「概要」「画面」「機能」「合格の条件（確かめられる形で5個前後）」「置いた仮定」。コードは書きません。';
 const SYS_SPECREV = 'あなたは仕様書の点検者です。利用者の希望と仕様書を読み、作り始める前に直すべき問題を挙げてください。観点は、希望が抜けていないか、1つのHTMLファイルだけでは作れない機能がないか、合格の条件が確かめられる形か、矛盾がないか。確かでない指摘はしません。出力は1行に1件で、行の先頭に [必須]（直さないと作れない・希望に合わない）、[推奨]、[好み] のどれかを付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書きます。仕様書の書き直しはしません。';
 const SYS_MAKER = 'あなたはアプリの作成者です。仕様書どおりに動くアプリを、1つのHTMLファイルで書いてください。決まり：CSSとJavaScriptはファイルの中に書く。外部のファイル・ライブラリ・フォント・画像・通信は使わない。APIキーや個人情報を書かない。画面の文言は日本語。幅390pxのスマホでも崩れない。localStorage は try/catch で囲み、使えないときはメモリ上の値で動き続ける。alert / confirm / prompt は使わない。出力は、完成したHTML全体を ```html で始まるコードブロック1つだけにし、説明文は書かない。';
 const SYS_REVIEW = 'あなたはアプリの点検者です。仕様書、HTMLのコード、実行時に出たエラーの記録を読み、問題を挙げてください。観点は、仕様どおりか、動かない箇所がないか、安全か、スマホ幅で使えるか。コードの書き方の好みは問題にしません。確かでない指摘はしません。出力は1行に1件で、行の先頭に [必須]（直さないと使えない）、[推奨]、[好み] のどれかを付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書き、[推奨] や [好み] があれば次の行から続けます。最後に、仕様書の「合格の条件」を1つずつ、行の先頭に [合格] か [不合格] を付けて書きます。直したコードは書きません。';
+const SYS_PICK = 'あなたは審査役です。同じ仕様書から作られた2つのアプリ（A案・B案）のコードを読み、仕様書により合っていて、動かない箇所の少ないほうを選んでください。出力の最初の行は「A」か「B」の1文字だけにし、次の行に理由を1文で書きます。コードは書きません。';
+const SYS_ARB = 'あなたは調停役です。2人の点検者の意見が割れました。仕様書とコードを読み、挙げられた指摘のうち、本当に直さないと使えないものだけを選んでください。出力は1行に1件で、直す必要があるものは行の先頭に [必須] を、必要がないものは [不要] を付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書きます。新しい指摘は足しません。直したコードは書きません。';
 const fence = h => '```html\n' + h + '\n```';
 function extract(t) {
   const all = [...String(t).matchAll(/```(?:html)?\s*\n([\s\S]*?)```/gi)].map(m => m[1]).filter(x => /<[a-z!]/i.test(x));
@@ -494,7 +590,7 @@ function explain(e) {
     : h === 404 ? 'このモデルが見つかりませんでした。リサーチの画面でモデル一覧を取り直してください。'
     : h === 400 || h === 422 ? '依頼の形が受け付けられませんでした。別のモデルを選んでみてください。'
     : h >= 500 ? 'その会社の側で障害が起きているようです。時間をおいて試してください。'
-    : e.name === 'TypeError' ? '通信できませんでした。ネットの接続を確かめてください。その会社が、ブラウザからの直接の通信を受け付けていない場合もあります。'
+    : e.name === 'TypeError' ? '通信が途中で切れました（1回やり直し済み）。iPhoneでは、画面が消えたり、ほかのアプリやタブに切り替えたりすると切れます。このページを表示したまま、もう一度試してください。ネットの接続も確かめてください。'
     : '';
   return hint ? hint + '（元の文：' + raw + '）' : raw;
 }
@@ -507,12 +603,14 @@ function redact(t) {
 // ---------- 進み具合の表示 ----------
 const yen = n => n < 10 ? (Math.round(n * 10) / 10) + '円' : Math.round(n).toLocaleString('ja-JP') + '円';
 const setStatus = t => { $('#bStatus').textContent = t + '（ここまで 約' + yen(spent) + (unknownPrice ? '＋単価不明の分' : '') + '）'; };
+// 進み具合に、お知らせを1行足す（診断情報にも残す）
+function note(t) { $('#bLog').append(el('p', {class: 'muted small'}, t)); diag.push({title: 'お知らせ', who: '', state: t, sec: 0}); }
 // 作っている途中の見本を、進み具合と同時に見せる（版ができるたびに入れ替わる）
 function live(name) {
   $('#bOutTitle').textContent = '作成中の見本';
   $('#bSummary').textContent = '「' + name + '」を表示しています。確認と点検が終わるまで、内容は変わることがあります。';
   $('#bIssues').textContent = ''; $('#bOutMsg').textContent = '';
-  ['#bChecksBox', '#bRecsBox', '#bVerRow', '#bMoreBox'].forEach(s => show($(s), false));
+  ['#bChecksBox', '#bRecsBox', '#bVerRow', '#bMoreBox', '#bRecheck'].forEach(s => show($(s), false));
   show($('#bOut'), true);
 }
 async function step(title, who, fn) {
@@ -526,10 +624,22 @@ async function step(title, who, fn) {
 const guard = () => { if (spent >= cap) { const e = new Error('budget'); e.stop = 'budget'; throw e; } };
 async function make(key, title, user) {
   guard();
-  let text = await step(title, label(key), () => callAI(key, SYS_MAKER, user)), h = extract(text);
-  if (!h) { guard(); text = await step(title + '（受け取り直し）', label(key), () => callAI(key, SYS_MAKER, user + '\n\n前回はHTMLを受け取れませんでした。完成したHTML全体を ```html のコードブロック1つだけで出力してください。')); h = extract(text); }
+  let text = await step(title, label(key), () => callSafe(key, SYS_MAKER, user)), h = extract(text);
+  if (!h) { guard(); text = await step(title + '（受け取り直し）', label(key), () => callSafe(key, SYS_MAKER, user + '\n\n前回はHTMLを受け取れませんでした。完成したHTML全体を ```html のコードブロック1つだけで出力してください。')); h = extract(text); }
   if (!h) throw new Error('HTMLを受け取れませんでした');
   return h;
+}
+// 利用者の入力を待つ。build(枠, done) で枠の中身を作り、done(値) で先へ進む。「停止」を押すと抜ける
+function waitUser(build) {
+  return new Promise((res, rej) => {
+    const box = $('#bPause');
+    const end = () => { ac.signal.removeEventListener('abort', stop); box.textContent = ''; show(box, false); };
+    const stop = () => { end(); const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
+    if (ac.signal.aborted) { stop(); return; }
+    ac.signal.addEventListener('abort', stop, {once: true});
+    box.textContent = ''; build(box, v => { end(); res(v); });
+    show(box, true); setStatus('入力を待っています'); box.scrollIntoView({block: 'center'});
+  });
 }
 
 // ---------- 版の履歴（新しい順に5つまで残す。最後の要素がいつも最新） ----------
@@ -541,25 +651,60 @@ function addVer(t, h) {
 }
 
 // ---------- 作成の流れ ----------
-function begin(cfg) {
-  ac = new AbortController(); spent = 0; unknownPrice = false; cap = cfg.cap; diag = []; busy = true; view = '';
-  $('#bLog').textContent = ''; show($('#bProg'), true);
-  $('#bStart').disabled = true; $('#bMoreGo').disabled = true; $('#bStop').disabled = false;
+// b0・u0＝今回の作業より前にかかった費用と、単価不明の有無（追加の指示・やり直しのときに引き継ぐ）
+function begin(cfg, b0, u0) {
+  ac = new AbortController(); spent = 0; unknownPrice = false; cap = cfg.cap; diag = []; busy = true; view = ''; base0 = b0; unk0 = u0; fbOn = !!cfg.o.fb;
+  $('#bLog').textContent = ''; $('#bPause').textContent = ''; show($('#bPause'), false); show($('#bProg'), true);
+  $('#bStart').disabled = true; $('#bMoreGo').disabled = true; $('#bRecheck').disabled = true; $('#bStop').disabled = false;
+  keepAwake();
 }
 const fail = e => e && e.stop === 'budget' ? '費用の上限に達したため、ここで止めました' : e && e.name === 'AbortError' ? '停止しました' : 'エラーで止まりました：' + redact(explain(e));
+// 途中経過の保存。ページを閉じても、ここまでの仕様書と版が「これまでに作ったアプリ」に残る
+function checkpoint(st) {
+  current.status = '作成の途中で止まりました'; current.issues = st.issues; current.recs = st.recs; current.checks = st.checks;
+  current.unchecked = !!current.html; current.cost = base0 + spent; current.unknown = unk0 || unknownPrice;
+  current.log = (current.log || []).slice(-30);
+  saveBuild(current); renderList();
+}
+// 2案を作って選ぶ。別の会社の同じ格のモデルにも作らせ、エラーのないほう、または設計のAIが選んだほうを返す
+async function second(cfg, a) {
+  const mk = fallback(cfg.maker);
+  if (!mk) { note('ほかの会社のモデルがないため、2つ目の案は作りませんでした。'); return a; }
+  let b;
+  try { b = await make(mk, '作成（B案）', '仕様書：\n' + current.spec); }
+  catch (e) { if (e && (e.name === 'AbortError' || e.stop)) throw e; note('B案を作れなかったため、A案で進めます。'); return a; }
+  const ea = await step('動作の確認（A案）', '', () => { live('A案'); return mech(a); });
+  const eb = await step('動作の確認（B案）', '', () => { live('B案'); return mech(b); });
+  let pickB;
+  if (!ea.length !== !eb.length) pickB = !eb.length;
+  else {
+    guard();
+    const t = await step('2案の比較', label(cfg.design), () => callSafe(cfg.design, SYS_PICK, '仕様書：\n' + current.spec + '\n\nA案：\n' + fence(a) + '\n\nB案：\n' + fence(b)));
+    pickB = /^[\s「『\[（(]*B/.test(t);
+  }
+  addVer(pickB ? 'A案（選ばれなかった案）' : 'B案（選ばれなかった案）', pickB ? a : b);
+  note((pickB ? 'B案（' + label(mk) + '）' : 'A案（' + label(cfg.maker) + '）') + 'を選びました。');
+  return pickB ? b : a;
+}
 // 動作の確認 → 点検 → 修正 の繰り返し。st を書き換えながら進み、終わり方の文を返す
 async function loop(cfg, st, name) {
   let prev = '';
   for (let round = 0; ; round++) {
     const vname = round ? name + 'の修正' + round + '回目' : name;
-    current.html = st.html; st.checked = false; addVer(vname, st.html); live(vname);
+    current.html = st.html; st.checked = false; addVer(vname, st.html); checkpoint(st); live(vname);
     const errs = await step('動作の確認', '', () => mech(st.html));
-    const must = [], recs = []; let chk = [];
+    const per = [], recs = []; let must = [], chk = [];
     for (const rv of cfg.reviewers) {
       guard();
-      const t = await step('点検', label(rv), () => callAI(rv, SYS_REVIEW, '仕様書：\n' + current.spec + '\n\nコード：\n' + fence(st.html) + '\n\n実行時のエラーの記録：\n' + (errs.length ? errs.join('\n') : 'なし')));
-      musts(t).forEach(m => must.push(m)); tagged(t, '推奨').forEach(m => recs.push(m));
+      const t = await step('点検', label(rv), () => callSafe(rv, SYS_REVIEW, '仕様書：\n' + current.spec + '\n\nコード：\n' + fence(st.html) + '\n\n実行時のエラーの記録：\n' + (errs.length ? errs.join('\n') : 'なし')));
+      const ms = musts(t); per.push(ms); ms.forEach(m => must.push(m)); tagged(t, '推奨').forEach(m => recs.push(m));
       if (!chk.length) chk = checks(t);
+    }
+    // 意見の調整：点検が2つで、片方だけが「必須」を挙げたとき、設計のAIが本当に必須かを判断する
+    if (cfg.o.arb && per.length === 2 && !per[0].length !== !per[1].length) {
+      guard();
+      const t = await step('意見の調整', label(cfg.design), () => callSafe(cfg.design, SYS_ARB, '仕様書：\n' + current.spec + '\n\nコード：\n' + fence(st.html) + '\n\n意見が割れた指摘：\n' + must.map(x => '- ' + x).join('\n')));
+      must = musts(t);
     }
     st.issues = errs.map(e => '実行時のエラー: ' + e).concat(must); st.recs = [...new Set(recs)].slice(0, 12); st.checks = chk; st.checked = true;
     if (!st.issues.length) return '完成しました';
@@ -570,41 +715,70 @@ async function loop(cfg, st, name) {
     st.html = await make(cfg.maker, '修正 ' + (round + 1) + '回目', '仕様書：\n' + current.spec + '\n\n今のコード：\n' + fence(st.html) + '\n\n直す問題（これだけを直し、ほかは変えない）：\n' + st.issues.map(x => '- ' + x).join('\n'));
   }
 }
-// base＝これまでにかかった費用（追加の指示のときに、前回までの分を足す）
-function finish(st, status, base) {
+function finish(st, status) {
   if (st.html) current.html = st.html;
   current.status = status; current.issues = st.issues; current.recs = st.recs; current.checks = st.checks;
-  current.unchecked = !!current.html && !st.checked; current.cost = base + spent; current.unknown = (base ? !!current.unknown : false) || unknownPrice;
+  current.unchecked = !!current.html && !st.checked; current.cost = base0 + spent; current.unknown = unk0 || unknownPrice;
   current.log = (current.log || []).slice(-30);
-  busy = false; $('#bStart').disabled = false; $('#bMoreGo').disabled = false; $('#bStop').disabled = true; $('#bStatus').textContent = status;
+  busy = false; letSleep();
+  $('#bStart').disabled = false; $('#bMoreGo').disabled = false; $('#bRecheck').disabled = false; $('#bStop').disabled = true; $('#bStatus').textContent = status;
+  $('#bPause').textContent = ''; show($('#bPause'), false);
   saveBuild(current); showResult(current); renderList();
 }
 async function run(cfg) {
   current = {id: Date.now(), at: Date.now(), prompt: cfg.prompt, models: cfg, spec: '', html: '', issues: [], recs: [], checks: [], status: '', cost: 0, log: [], vers: [], more: []};
-  begin(cfg); show($('#bOut'), false);
+  begin(cfg, 0, false); show($('#bOut'), false);
   const st = {html: '', issues: [], recs: [], checks: [], checked: false}; let status;
   try {
-    current.spec = await step('設計', label(cfg.design), () => callAI(cfg.design, SYS_DESIGN, cfg.prompt));
+    let ask = cfg.prompt;
+    if (cfg.o.ask) {
+      const q = await step('質問の作成', label(cfg.design), () => callSafe(cfg.design, SYS_ASK, cfg.prompt));
+      const qs = /^\s*質問なし/.test(q) ? [] : String(q).split('\n').map(x => x.trim().replace(/^(?:[-・*]|\d+[.．)）])\s*/, '')).filter(Boolean).slice(0, 3);
+      if (qs.length) {
+        const a = await waitUser((box, done) => {
+          box.append(el('div', null, '作る前に、設計するAIから質問があります。答えを書いて進めてください（空のままでも進められます）。'));
+          const ol = el('ol', {class: 'xb-list'}); qs.forEach(x => ol.append(el('li', null, x)));
+          const ta = el('textarea', {rows: '5', testid: 'input-build-answers', placeholder: '例：1は、家族4人で使う。2は、青系の色。'});
+          const row = el('div', {class: 'row'}), ok = el('button', {class: 'primary', testid: 'button-build-answer'}, 'この答えで進める');
+          ok.onclick = () => done(ta.value.trim());
+          row.append(ok); box.append(ol, ta, row);
+        });
+        if (a) ask += '\n\n設計者からの質問：\n' + qs.map(x => '- ' + x).join('\n') + '\n\n利用者の答え：\n' + a;
+      }
+      guard();
+    }
+    current.spec = await step('設計', label(cfg.design), () => callSafe(cfg.design, SYS_DESIGN, ask));
     if (cfg.specrev) {
       guard();
-      const t = await step('設計の点検', label(cfg.specrev), () => callAI(cfg.specrev, SYS_SPECREV, '利用者の希望：\n' + cfg.prompt + '\n\n仕様書：\n' + current.spec));
+      const t = await step('設計の点検', label(cfg.specrev), () => callSafe(cfg.specrev, SYS_SPECREV, '利用者の希望：\n' + ask + '\n\n仕様書：\n' + current.spec));
       const m = musts(t);
       if (m.length) {
         guard();
-        current.spec = await step('設計の見直し', label(cfg.design), () => callAI(cfg.design, SYS_DESIGN, cfg.prompt + '\n\n前の仕様書：\n' + current.spec + '\n\n点検で出た問題（これを直した仕様書を、全体を書き直して出力する）：\n' + m.map(x => '- ' + x).join('\n')));
+        current.spec = await step('設計の見直し', label(cfg.design), () => callSafe(cfg.design, SYS_DESIGN, ask + '\n\n前の仕様書：\n' + current.spec + '\n\n点検で出た問題（これを直した仕様書を、全体を書き直して出力する）：\n' + m.map(x => '- ' + x).join('\n')));
       }
     }
+    if (cfg.o.edit) {
+      current.spec = await waitUser((box, done) => {
+        box.append(el('div', null, '仕様書ができました。必要なら直してから、作成に進んでください。'));
+        const ta = el('textarea', {rows: '16', testid: 'input-build-spec'}); ta.value = current.spec;
+        const row = el('div', {class: 'row'}), ok = el('button', {class: 'primary', testid: 'button-build-spec-ok'}, 'この仕様書で作る');
+        ok.onclick = () => done(ta.value.trim() || current.spec);
+        row.append(ok); box.append(ta, row);
+      });
+    }
+    checkpoint(st);
     st.html = await make(cfg.maker, '作成', '仕様書：\n' + current.spec);
+    if (cfg.o.two) st.html = await second(cfg, st.html);
     status = await loop(cfg, st, '最初の版');
   } catch (e) { status = fail(e); }
-  finish(st, status, 0);
+  finish(st, status);
 }
 // 追加の指示で直す。表示中の版（view）を元にして、いま画面で選んでいるAIで直す
 async function refine(text) {
   const b = current, base = view || b.html, cfg = readCfg(b.prompt), oldSpec = b.spec || '';
   b.vers = vers(b); b.log = b.log || []; b.more = (b.more || []).concat(text);
   b.spec = oldSpec + '\n\n追加の指示（仕様書のほかの部分より優先する）：\n- ' + text;
-  begin(cfg);
+  begin(cfg, b.cost || 0, !!b.unknown);
   const st = {html: b.html, issues: b.issues || [], recs: b.recs || [], checks: b.checks || [], checked: !b.unchecked}; let status, made = false;
   try {
     const h = await make(cfg.maker, '追加の指示で修正', '仕様書：\n' + b.spec + '\n\n今のコード：\n' + fence(base) + '\n\n利用者からの追加の指示（これを反映し、ほかは変えない）：\n' + text);
@@ -614,7 +788,16 @@ async function refine(text) {
     status = fail(e);
     if (!made) { b.spec = oldSpec; b.more.pop(); status += '（追加の指示は反映されていません）'; }
   }
-  finish(st, status, b.cost || 0);
+  finish(st, status);
+}
+// 確認と点検をやり直す。途中で止まった版や、点検していない版の続きを、表示中の版から再開する
+async function recheck() {
+  const b = current, h = view || b.html, cfg = readCfg(b.prompt);
+  b.vers = vers(b); b.log = b.log || [];
+  begin(cfg, b.cost || 0, !!b.unknown);
+  const st = {html: h, issues: [], recs: [], checks: [], checked: false}; let status;
+  try { status = await loop(cfg, st, 'やり直し'); } catch (e) { status = fail(e); }
+  finish(st, status);
 }
 
 // ---------- 結果と一覧 ----------
@@ -623,7 +806,7 @@ function showResult(b) {
   if (!b.html) return;
   $('#bOutTitle').textContent = /^完成/.test(b.status || '') ? 'できあがり' : '途中まで作ったもの';
   $('#bSummary').textContent = b.status + '。費用の概算 約' + yen(b.cost || 0) + (b.unknown ? '（単価が分からないモデルの分は入っていません）' : '') + '。' +
-    (b.unchecked ? '最後の修正のあとは、確認と点検をしていません。' : '') + (b.issues && b.issues.length ? '残っている問題：' : '');
+    (b.unchecked ? '最後の版は、確認と点検が済んでいません。' : '') + (b.issues && b.issues.length ? '残っている問題：' : '');
   const ul = $('#bIssues'); ul.textContent = ''; (b.issues || []).forEach(x => ul.append(el('li', null, x)));
   const ck = $('#bChecks'); ck.textContent = ''; (b.checks || []).forEach(c => ck.append(el('li', null, (c.ok ? '○ ' : '× ') + c.t)));
   show($('#bChecksBox'), !!(b.checks && b.checks.length));
@@ -634,6 +817,7 @@ function showResult(b) {
   vs.forEach((v, i) => sel.append(el('option', {value: String(i)}, v.t + (i === vs.length - 1 ? '（最新）' : ''))));
   sel.value = String(vs.length - 1); show($('#bVerRow'), vs.length > 1);
   const go = $('#bMoreGo'); go.dataset.arm = ''; go.textContent = 'この指示で直す';
+  const rk = $('#bRecheck'); rk.dataset.arm = ''; rk.textContent = '確認と点検をやり直す'; show(rk, !!b.unchecked);
   $('#bMore').value = ''; show($('#bMoreBox'), true);
   $('#bOutMsg').textContent = '';
   $('#bFrame').srcdoc = wrap(b.html, 'view');
@@ -649,7 +833,11 @@ function renderList() {
   list.forEach(b => {
     const li = el('li');
     const open = el('button', {class: 'open', testid: 'button-open-build-' + b.id}, new Date(b.at).toLocaleDateString('ja-JP') + ' ' + String(b.prompt).replace(/\s+/g, ' ').slice(0, 40) + ' ・ ' + String(b.status).slice(0, 14));
-    open.onclick = () => { if (busy) { $('#bStatus').textContent = '作成中は、ほかのアプリを開けません。'; return; } showResult(b); $('#bOut').scrollIntoView({block: 'start'}); };
+    open.onclick = () => {
+      if (busy) { $('#bStatus').textContent = '作成中は、ほかのアプリを開けません。'; return; }
+      if (!b.html) { $('#bPrompt').value = b.prompt || ''; $('#bStatus').textContent = 'コードができる前に止まっていました。依頼文を入力欄に戻しました。'; return; }
+      showResult(b); $('#bOut').scrollIntoView({block: 'start'});
+    };
     const del = el('button', {class: 'link', testid: 'button-delete-build-' + b.id}, '削除');
     del.onclick = () => {
       if (busy) return;
@@ -681,7 +869,7 @@ $('#bVer').onchange = () => {
   if (!v) return;
   view = i === vs.length - 1 ? '' : v.h;
   $('#bFrame').srcdoc = wrap(v.h, 'view');
-  $('#bOutMsg').textContent = view ? '「' + v.t + '」を表示しています。保存・コピー・追加の指示は、この版が対象です。' : '';
+  $('#bOutMsg').textContent = view ? '「' + v.t + '」を表示しています。保存・コピー・追加の指示・やり直しは、この版が対象です。' : '';
 };
 $('#bRecsUse').onclick = () => {
   const xs = [...document.querySelectorAll('#bRecs input:checked')].map(c => c.value);
@@ -698,6 +886,14 @@ $('#bMoreGo').onclick = () => {
   go.dataset.arm = ''; go.textContent = 'この指示で直す';
   refine(t);
 };
+$('#bRecheck').onclick = () => {
+  const go = $('#bRecheck');
+  if (busy || !current || !current.html) return;
+  if (!$('#bMaker').value) { $('#bOutMsg').textContent = '作成するAIを選んでください。'; return; }
+  if (go.dataset.arm !== '1') { go.dataset.arm = '1'; go.textContent = 'もう一度押すと開始（費用の上限 ' + yen(readCfg('').cap) + '）'; return; }
+  go.dataset.arm = ''; go.textContent = '確認と点検をやり直す';
+  recheck();
+};
 
 // ---------- 診断情報（APIキー・依頼文・コードは入れない） ----------
 function diagText() {
@@ -708,6 +904,8 @@ function diagText() {
     '組み合わせ: ' + (preset ? PRE[preset].name : 'カスタム'),
     '設計: ' + v('d'), '設計の点検: ' + v('s'), '作成: ' + v('m'), '点検: ' + v('r1'), '点検2つ目: ' + v('r2'),
     '費用の上限: ' + $('#bCap').value + '円 ／ 修正の最大回数: ' + $('#bRounds').value,
+    'くわしい設定: ' + (Object.keys(OPTS).filter(k => $(OPTS[k]).checked).join('、') || 'なし'),
+    '画面を消さない仕組み: ' + (navigator.wakeLock ? '使える' : '使えない'),
     'キーのある会社: ' + (Object.keys(PN).filter(p => KEYS[p]).map(p => PN[p]).join('、') || 'なし'),
     '状態: ' + ($('#bStatus').textContent || 'なし'),
     '費用の概算: 約' + yen(spent) + (unknownPrice ? '（単価不明の分を除く）' : ''),
@@ -726,14 +924,16 @@ $('#bDiag').onclick = async () => {
 $('#bStart').onclick = () => {
   const box = $('#bConfirm'), prompt = $('#bPrompt').value.trim();
   if (!prompt) { $('#bStatus').textContent = '作りたいアプリの説明を入力してください。'; return; }
-  const cfg = readCfg(prompt);
-  const used = [cfg.design, cfg.specrev, cfg.maker].concat(cfg.reviewers).filter(Boolean);
+  const cfg = readCfg(prompt), mk2 = cfg.o.two ? fallback(cfg.maker) : '';
+  const used = [cfg.design, cfg.specrev, cfg.maker, mk2].concat(cfg.reviewers).filter(Boolean);
   const noPrice = [...new Set(used.filter(k => !priceRec(k.slice(k.indexOf(':') + 1))))];
   const sameCo = cfg.reviewers.filter(k => k.split(':')[0] === cfg.maker.split(':')[0]);
-  const calls = 2 + (cfg.specrev ? 2 : 0) + (cfg.rounds + 1) * cfg.reviewers.length + cfg.rounds;
+  const calls = 2 + (cfg.specrev ? 2 : 0) + (cfg.rounds + 1) * cfg.reviewers.length + cfg.rounds + (cfg.o.ask ? 1 : 0) + (mk2 ? 2 : 0) + (cfg.o.arb && cfg.reviewers.length === 2 ? cfg.rounds + 1 : 0);
+  const on = [cfg.o.ask && '作る前の質問', cfg.o.edit && '仕様書の手直し', cfg.o.two && (mk2 ? '2案を作って選ぶ（B案：' + label(mk2) + '）' : '2案を作って選ぶ（ほかの会社のモデルがないため、作りません）'), cfg.o.arb && '意見の調整', cfg.o.fb && 'エラー時の切り替え'].filter(Boolean);
   box.textContent = '';
   box.append(el('div', null, '次の内容で作り始めます（' + (preset ? PRE[preset].name : 'カスタム') + '）。設計：' + label(cfg.design) + (cfg.specrev ? ' ／ 設計の点検：' + label(cfg.specrev) : '') + ' ／ 作成：' + label(cfg.maker) + ' ／ 点検：' + (cfg.reviewers.map(label).join('、') || 'なし') +
     '。費用の上限 ' + yen(cfg.cap) + '、修正は最大' + cfg.rounds + '回、AIの呼び出しは最大' + calls + '回ほどです。'));
+  if (on.length) box.append(el('div', {class: 'muted'}, 'くわしい設定：' + on.join('、')));
   if (noPrice.length) box.append(el('div', {class: 'err'}, '単価が分からないモデルがあります（' + noPrice.map(label).join('、') + '）。この分は費用の上限が働きません。リサーチの画面で「設定」を一度開くと、単価を読み取ります。'));
   if (sameCo.length) box.append(el('div', {class: 'muted'}, '点検するAIが作成と同じ会社です。別の会社にすると、見落としに気づきやすくなります。'));
   const row = el('div', {class: 'row'}), ok = el('button', {class: 'primary', testid: 'button-build-ok'}, '作り始める'), no = el('button', {testid: 'button-build-cancel'}, 'やめる');
