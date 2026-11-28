@@ -64,13 +64,8 @@
     <p class="muted small">作成中はこのページを開いたままにしてください。費用は概算で、各社の請求額とは一致しません。</p>
   </section>
 
-  <section class="panel" id="bProg" style="display:none" data-testid="section-build-progress">
-    <h2>進み具合</h2>
-    <div id="bLog"></div>
-  </section>
-
   <section class="panel" id="bOut" style="display:none" data-testid="section-build-result">
-    <h2>できあがり</h2>
+    <h2 id="bOutTitle" data-testid="title-build-result">できあがり</h2>
     <p id="bSummary" data-testid="text-build-summary"></p>
     <ul id="bIssues" data-testid="list-build-issues"></ul>
     <div class="row">
@@ -80,6 +75,11 @@
     </div>
     <p class="muted small">下の枠は試しに動かすための場所です。安全のため、枠の中ではデータの保存と外部との通信ができません。保存したファイルを開けば、ふつうに使えます。</p>
     <iframe id="bFrame" sandbox="allow-scripts" title="作ったアプリの試し表示" data-testid="frame-build-preview"></iframe>
+  </section>
+
+  <section class="panel" id="bProg" style="display:none" data-testid="section-build-progress">
+    <h2>進み具合</h2>
+    <div id="bLog"></div>
   </section>
 
   <section class="panel">
@@ -408,6 +408,12 @@ const musts = t => /^\s*必須なし/.test(t) ? [] : String(t).split('\n').map(x
 // ---------- 進み具合の表示 ----------
 const yen = n => n < 10 ? (Math.round(n * 10) / 10) + '円' : Math.round(n).toLocaleString('ja-JP') + '円';
 const setStatus = t => { $('#bStatus').textContent = t + '（ここまで 約' + yen(spent) + (unknownPrice ? '＋単価不明の分' : '') + '）'; };
+// 作っている途中の見本を、進み具合と同時に見せる（版ができるたびに入れ替わる）
+function live(round) {
+  $('#bOutTitle').textContent = '作成中の見本';
+  $('#bSummary').textContent = (round ? '修正' + round + '回目の版' : '最初の版') + 'を表示しています。確認と点検が終わるまで、内容は変わることがあります。';
+  $('#bIssues').textContent = ''; $('#bOutMsg').textContent = ''; show($('#bOut'), true);
+}
 async function step(title, who, fn) {
   const d = el('details', {class: 'xb-step'}), s = el('summary', null, title + (who ? ' ・ ' + who : '') + ' … 実行中'), pre = el('pre');
   d.append(s, pre); $('#bLog').append(d); setStatus(title + 'をしています');
@@ -443,7 +449,7 @@ async function run(cfg) {
     html = await make(cfg.maker, '作成', '仕様書：\n' + current.spec);
     let prev = '';
     for (let round = 0; ; round++) {
-      current.html = html; checked = false;
+      current.html = html; checked = false; live(round);
       const errs = await step('動作の確認', '', () => mech(html));
       const must = [];
       for (const rv of cfg.reviewers) {
@@ -474,6 +480,7 @@ async function run(cfg) {
 function showResult(b) {
   current = b; show($('#bOut'), !!b.html);
   if (!b.html) return;
+  $('#bOutTitle').textContent = /^完成/.test(b.status || '') ? 'できあがり' : '途中まで作ったもの';
   $('#bSummary').textContent = b.status + '。費用の概算 約' + yen(b.cost || 0) + (b.unknown ? '（単価が分からないモデルの分は入っていません）' : '') + '。' +
     (b.unchecked ? '最後の修正のあとは、確認と点検をしていません。' : '') + (b.issues && b.issues.length ? '残っている問題：' : '');
   const ul = $('#bIssues'); ul.textContent = ''; (b.issues || []).forEach(x => ul.append(el('li', null, x)));
