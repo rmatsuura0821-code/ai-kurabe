@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIモデル くらべ</title>
+<meta name="description" content="OpenAI・Claude・Gemini・Grok・DeepSeek・Mistralに同じ質問を送り、回答を並べて比べる個人用ツール">
+<link rel="stylesheet" href="./style.css?v=w1">
+<script>window.__API_BASE__ = '';</script>
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="icon" href="./icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AIくらべ">
+<meta name="theme-color" content="#1f6f68">
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>AIモデル くらべ</h1>
+    <nav>
+      <button id="trendsBtn" data-testid="button-trends">傾向</button>
+      <button id="historyBtn" data-testid="button-history">履歴</button>
+      <button id="setupBtn" data-testid="button-setup">設定 <span class="muted" id="setupInfo"></span><span class="muted" id="advInfo"></span></button>
+    </nav>
+  </header>
+
+  <section id="setup" class="panel" hidden>
+    <nav class="jump" aria-label="設定内の移動"><a href="#setup">APIキー</a><a href="#modelsTitle">比べるモデル</a><a href="#advTitle">詳細設定</a><a href="#syncTitle">端末間の同期</a></nav>
+    <h2>APIキー</h2>
+    <p class="muted">キーはこの端末のブラウザの中にだけ保存され（下の「端末間の同期」で合言葉を設定すると、暗号化してGitHubにも保存）、画面には末尾4文字しか表示されません。使う会社のキーだけ入れれば大丈夫です。</p>
+    <div class="keys">
+      <label for="k_openai">OpenAI</label>
+      <input id="k_openai" type="password" autocomplete="off" data-testid="input-key-openai">
+      <button class="link" data-clear="openai" data-testid="button-clear-openai">削除</button>
+      <label for="k_anthropic">Claude</label>
+      <input id="k_anthropic" type="password" autocomplete="off" data-testid="input-key-anthropic">
+      <button class="link" data-clear="anthropic" data-testid="button-clear-anthropic">削除</button>
+      <label for="k_gemini">Gemini</label>
+      <input id="k_gemini" type="password" autocomplete="off" data-testid="input-key-gemini">
+      <button class="link" data-clear="gemini" data-testid="button-clear-gemini">削除</button>
+      <label for="k_xai">Grok</label>
+      <input id="k_xai" type="password" autocomplete="off" placeholder="xAI のキー" data-testid="input-key-xai">
+      <button class="link" data-clear="xai" data-testid="button-clear-xai">削除</button>
+      <label for="k_deepseek">DeepSeek</label>
+      <input id="k_deepseek" type="password" autocomplete="off" data-testid="input-key-deepseek">
+      <button class="link" data-clear="deepseek" data-testid="button-clear-deepseek">削除</button>
+      <label for="k_mistral">Mistral</label>
+      <input id="k_mistral" type="password" autocomplete="off" data-testid="input-key-mistral">
+      <button class="link" data-clear="mistral" data-testid="button-clear-mistral">削除</button>
+    </div>
+    <div class="row">
+      <button class="primary" id="saveKeys" data-testid="button-save-keys">保存してモデル一覧を取得</button>
+      <span class="muted" id="keyStatus" data-testid="status-keys"></span>
+    </div>
+
+    <h2 id="modelsTitle">比べるモデル</h2>
+    <div id="selectedBar" class="selbar" data-testid="list-selected"></div>
+    <div class="presets" role="group" aria-label="まとめて選ぶ">
+      <span class="muted sl">まとめて選ぶ</span>
+      <button data-preset="flagship" data-testid="button-preset-flagship">最新フラッグシップ<small>各社の最上位</small></button>
+      <button data-preset="balance" data-testid="button-preset-balance">バランス<small>性能と価格の中間</small></button>
+      <button data-preset="cheap" data-testid="button-preset-cheap">最安値<small>各社でいちばん安い</small></button>
+    </div>
+    <p class="muted small" id="presetLink" data-testid="text-preset-link">セットを選ぶと詳細設定も連動します（最新フラッグシップ→最高品質、バランス→既定、最安値→最安値）。あとから個別に変更できます。セットで選んだままなら、新しいモデルの公開やキーの追加にも自動で追従します。</p>
+    <div class="row">
+      <button id="pickNone" data-testid="button-pick-none">選択を解除</button>
+      <input type="text" id="filter" placeholder="モデル名で絞り込み" data-testid="input-filter">
+    </div>
+    <p class="muted legend"><span class="tier t0">最上位</span><span class="tier t1">上位</span><span class="tier t2">中位</span><span class="tier t3">廉価</span>
+      各社の新しい世代から順に、性能の高い順で並べています（区分はモデル名からの目安）。同じ系統の旧バージョンは「他の版」にまとめています。
+      「まとめて選ぶ」は各社から1モデルずつ選び、今の選択と入れ替えます。<br>
+      金額は入力 / 出力の単価（USD・100万トークンあたり、2026年11月時点の公式価格表）。* はキャンペーン価格で、カーソルを合わせると終了日を表示します。回答ごとの概算費用は1ドル150円で換算しています（Web検索の料金は含みません）。</p>
+    <div id="modelLists" class="provs"></div>
+    <div class="row">
+      <button id="refresh" data-testid="button-refresh">一覧を再取得</button>
+      <label class="muted"><input type="checkbox" id="showAll" data-testid="checkbox-show-all"> 文章生成以外（音声・画像など）も表示</label>
+    </div>
+
+    <div id="adv" class="advwrap">
+      <h2 id="advTitle">詳細設定</h2>
+      <p class="muted">空欄・「既定」の項目は何も送らず、各モデルの標準の動きになります。モデルが対応していない設定は、自動で外して実行し、回答に注記を出します。設定は各社のすべてのモデルに共通でかかります。</p>
+      <div class="presets" role="group" aria-label="まとめて設定">
+        <span class="muted sl">まとめて設定</span>
+        <button data-advpreset="best" data-testid="button-advpreset-best">最高品質<small>コスト度外視で最大</small></button>
+        <button data-advpreset="default" data-testid="button-advpreset-default">既定<small>各モデルの標準のまま</small></button>
+        <button data-advpreset="cheap" data-testid="button-advpreset-cheap">最安値<small>思考・検索を最小に</small></button>
+      </div>
+      <p class="muted small" id="advPresetNote"></p>
+      <div id="advForm"></div>
+      <div class="row">
+        <button id="advReset" data-testid="button-adv-reset">すべて既定に戻す</button>
+        <span class="muted" id="advStatus"></span>
+      </div>
+    </div>
+    <h2 id="syncTitle">端末間の同期（GitHub）</h2>
+    <p class="muted">MacとiPhoneなど、複数の端末で履歴・設定を共有します。自分専用の<b>非公開</b>リポジトリにデータを保存します。トークンは、そのリポジトリの「Contents：読み書き」だけを許可したもの（Fine-grained token）を使ってください。</p>
+    <div class="sync">
+      <label for="syncRepo">リポジトリ</label>
+      <input id="syncRepo" type="text" placeholder="ユーザー名/ai-kurabe-data" autocomplete="off" data-testid="input-sync-repo">
+      <label for="syncToken">トークン</label>
+      <input id="syncToken" type="password" autocomplete="off" placeholder="github_pat_…" data-testid="input-sync-token">
+      <label for="syncPass">キーの合言葉</label>
+      <input id="syncPass" type="password" autocomplete="off" placeholder="任意。設定するとAPIキーも暗号化して共有" data-testid="input-sync-pass">
+    </div>
+    <div class="row">
+      <button class="primary" id="syncSave" data-testid="button-sync-save">保存して同期</button>
+      <button id="syncNow" data-testid="button-sync-now">今すぐ同期</button>
+      <button class="link" id="syncOff" data-testid="button-sync-off">同期をやめる</button>
+      <span class="muted syncst" id="syncStatus" data-testid="status-sync"></span>
+    </div>
+    <h3 class="th3">バックアップ</h3>
+    <div class="row">
+      <button id="bkExport" data-testid="button-backup-export">履歴と設定を書き出す</button>
+      <button id="bkImport" data-testid="button-backup-import">読み込む</button>
+      <input type="file" id="bkFile" accept="application/json,.json" hidden data-testid="input-backup-file">
+      <span class="muted" id="bkStatus"></span>
+    </div>
+    <p class="muted small">書き出したファイルにAPIキーは含まれません。</p>
+  </section>
+
+
+  <section id="trends" class="panel" hidden data-testid="section-trends">
+    <h2>モデルの傾向</h2>
+    <p class="muted">これまでの「AIによる評価」の採点をすべて集計しています。評価するたびにデータが増え、各モデルの得意・不得意や審査員のくせが見えてきます。点数は他社の審査員による採点の平均です（他社の審査員がいない回答だけ自社の採点を使います）。</p>
+    <div class="row">
+      <label class="muted">期間 <select id="tDays" data-testid="select-trends-days"><option value="0">全期間</option><option value="30">30日</option><option value="7">7日</option></select></label>
+      <label class="muted">ジャンル <select id="tGenre" data-testid="select-trends-genre"><option value="">すべて</option></select></label>
+      <label class="muted">条件 <select id="tMode" data-testid="select-trends-mode"><option value="all">すべて</option><option value="search">Web検索あり</option><option value="nosearch">Web検索なし</option><option value="deep">ディープリサーチ</option></select></label>
+      <span class="muted" id="tInfo"></span>
+    </div>
+    <div id="tOut"></div>
+  </section>
+
+  <section id="history" class="panel" hidden>
+    <h2>履歴</h2>
+    <ul id="runList" class="runs"></ul>
+  </section>
+
+  <div class="ask">
+    <textarea id="prompt" placeholder="質問を入力（Ctrl+Enter / ⌘+Enterで送信）" data-testid="input-prompt"></textarea>
+    <div class="row">
+      <button class="primary" id="runBtn" data-testid="button-run">くらべる</button>
+      <button id="stopBtn" disabled data-testid="button-stop">停止</button>
+      <label class="switch" title="オンにすると各モデルが必要に応じてWeb検索してから答えます（検索料金が別途かかります）">
+        <input type="checkbox" id="searchToggle" role="switch" checked data-testid="toggle-search">
+        <span class="track" aria-hidden="true"><span class="knob"></span></span>
+        <span>Web検索</span>
+      </label>
+      <label class="switch" title="各社の徹底調査モード。数分〜数十分かかり、料金も大きく増えます">
+        <input type="checkbox" id="deepToggle" role="switch" data-testid="toggle-deep">
+        <span class="track" aria-hidden="true"><span class="knob"></span></span>
+        <span>ディープリサーチ</span>
+      </label>
+      <label class="switch" title="急がない質問を各社のバッチ処理に回して、料金を約半額にします（結果は数分〜最大24時間後）">
+        <input type="checkbox" id="batchToggle" role="switch" data-testid="toggle-batch">
+        <span class="track" aria-hidden="true"><span class="knob"></span></span>
+        <span>あとで安く</span>
+      </label>
+      <label class="muted" title="同じモデルに同じ質問を複数回送り、回答のブレを比べます">実行回数 <select id="repeatSel" data-testid="select-repeat"><option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
+      <span class="muted" id="status" data-testid="status-run"></span>
+    </div>
+    <p class="reco small" id="reco" hidden data-testid="text-reco"></p>
+    <p class="muted small deepnote" id="batchNote" hidden>あとで安く：OpenAI・Claude・Gemini・Mistralは各社のバッチ処理で送り、料金が約半額になります（Web検索も使えます）。結果は数分〜最大24時間後に各社に用意され、このページを開いているときに自動で受け取ります。送ったあとはページを閉じても大丈夫で、次に開いたときに反映されます（同期していれば、MacとiPhoneのどちらで開いても受け取れます）。Grokは割引が2割と小さく、DeepSeekにはバッチがないため、この2社はすぐに実行します（DeepSeekは平日の日本時間10〜13時・15〜19時以外なら自動で半額です）。</p>
+    <p class="small batchinfo" id="batchInfo" hidden data-testid="text-batch-info"></p>
+    <p class="muted small deepnote" id="deepNote" hidden>ディープリサーチ：OpenAIは選んだモデルを最大の思考＋検索でバックグラウンド実行、Geminiは専用の Deep Research エージェント（1回の実行につき1つ）、ClaudeはAPIに専用機能がないため最大の努力レベル＋検索無制限＋ページ読み取りで代用します。Grok・DeepSeek・Mistralも専用機能がないため、最大の思考＋Web検索で代用します。1モデルあたり数分〜数十分、料金は数百円〜千円程度かかることがあります。実行中はこのページを閉じないでください。</p>
+  </div>
+
+  <div class="runbar" id="runbar" hidden data-testid="bar-run"></div>
+  <div class="grid" id="results"></div>
+
+  <section id="follow" class="panel" hidden data-testid="section-follow"></section>
+  <section id="analysis" class="panel" hidden data-testid="section-analysis"></section>
+  <section id="judge" class="panel judge" hidden data-testid="section-judge"></section>
+  <section id="synth" class="panel" hidden data-testid="section-synth"></section>
+</main>
+<script src="./backend.js?v=w1"></script>
+<script src="./app.js?v=w1"></script>
+</body>
+</html>
