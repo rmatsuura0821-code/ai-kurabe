@@ -1,5 +1,5 @@
-// 追加機能。本体の app.js / backend.js には手を入れず、画面の部品だけを使う。
-// 1) 「その他の設定」の表示 2) 実行件数の表示 3) 質問テンプレート 4) 履歴の検索とお気に入り 5) はじめての案内
+// 追加機能。本体の app.js / backend.js には手を入れず、画面の部品と保存データの読み取りだけを使う。
+// 1) 「その他の設定」の表示 2) 実行件数の表示 3) 質問テンプレート 4) 履歴の検索とお気に入り 5) はじめての案内 6) 費用のまとめと上限
 // 保存先はこの端末の localStorage（kurabe_x_ で始まる名前）。端末間の同期には含まれない。
 (() => {
 'use strict';
@@ -189,5 +189,180 @@ safe('guide', () => {
     show(box, ready && !(done[0] && done[1]));
   };
   timer = setInterval(upd, 1500); upd();
+});
+
+// 6) 費用のまとめと上限
+// 保存されている履歴（IndexedDB ai-kurabe の runs。読むだけ）から、今日と今月の費用を概算する。
+// 履歴の形: {at: 秒, results: [{provider, model, usage: {in, out, disc}, searches}], judge, extra}
+// 単価は、app.js が設定画面に描いたモデル一覧の表示から読み取る（単価表を二重に持たないため）。
+safe('cost', () => {
+  const reco = $('#reco'); if (!reco) return;
+  const YEN = 150, PKEY = 'kurabe_x_prices', BKEY = 'kurabe_x_budget';
+  const PN = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
+  let prices = load(PKEY, {}); if (!prices || typeof prices !== 'object') prices = {};
+  let budget = load(BKEY, {}); if (!budget || typeof budget !== 'object') budget = {};
+  let sum = null, bypass = false;
+
+  const box = el('details', {class: 'xcost', id: 'xCost', testid: 'details-cost'});
+  const line = el('span', {id: 'xCostLine', testid: 'text-cost-line'}, '費用の概算を集計中…');
+  const sm = el('summary'); sm.append(line);
+  const body = el('div', {class: 'xcostb'});
+  const more = el('p', {class: 'small', testid: 'text-cost-more'});
+  const brow = el('div', {class: 'row'});
+  const mk = (id, label) => {
+    const lab = el('label', null, label + ' ');
+    const inp = el('input', {type: 'number', min: '0', step: '10', id, testid: 'input-' + id, inputmode: 'numeric'});
+    lab.append(inp, document.createTextNode(' 円')); brow.append(lab); return inp;
+  };
+  const iDay = mk('xBudDay', '1日の上限'), iMon = mk('xBudMon', '1か月の上限');
+  brow.append(el('span', {class: 'small'}, '空欄＝上限なし。この端末の中だけに保存されます。'));
+  const note = el('p', {class: 'small'}, '履歴から計算した概算で、各社の請求額とは一致しません。Web検索の料金と、削除した履歴の分は含みません。評価・分析・まとめの費用は、読み取れた分だけ含みます。');
+  body.append(more, brow, note); box.append(sm, body);
+  const over = el('div', {class: 'xover', id: 'xOver', testid: 'box-budget-over'});
+  const overMsg = el('span');
+  const orow = el('div', {class: 'row'});
+  const go = el('button', {testid: 'button-budget-go'}, 'それでも実行する');
+  const no = el('button', {class: 'primary', testid: 'button-budget-cancel'}, 'やめる');
+  orow.append(no, go); over.append(overMsg, orow); show(over, false);
+  reco.parentNode.insertBefore(box, reco); reco.parentNode.insertBefore(over, reco);
+  if (budget.d > 0) iDay.value = budget.d;
+  if (budget.m > 0) iMon.value = budget.m;
+
+  const learnPrices = () => {
+    let changed = false;
+    for (const chip of $$('#modelLists label.chip')) {
+      const id = chip.title, pe = chip.querySelector('.price'); if (!id || !pe) continue;
+      const m = /入力 \$([\d.]+) \/ 出力 \$([\d.]+)/.exec(pe.title || ''); if (!m) continue;
+      const rec = {i: +m[1], o: +m[2]};
+      const pm = /キャンペーン価格 (\d{1,2})\/(\d{1,2})まで(?:（\d{1,2}\/\d{1,2}から \$([\d.]+) \/ \$([\d.]+)）)?/.exec(pe.title);
+      if (pm) {
+        const old = prices[id];
+        if (old && old.pt === pm[0] && old.u) rec.u = old.u;
+        else {
+          // 終了日には年が書かれていないので、今の年とみなす。半年以上先になるときは去年の日付とみなす
+          const now = new Date(), d = new Date(now.getFullYear(), +pm[1] - 1, +pm[2], 23, 59, 59);
+          if (d - now > 183 * 864e5) d.setFullYear(d.getFullYear() - 1);
+          rec.u = d.getTime();
+        }
+        rec.pt = pm[0];
+        if (pm[3]) { rec.ai = +pm[3]; rec.ao = +pm[4]; }
+      }
+      if (JSON.stringify(prices[id]) !== JSON.stringify(rec)) { prices[id] = rec; changed = true; }
+    }
+    if (changed) save(PKEY, prices);
+  };
+  const usdOf = (model, u, at) => {
+    const p = prices[model]; if (!p || !u || (u.in == null && u.out == null)) return null;
+    const after = p.u && at > p.u && p.ai != null;
+    return ((u.in || 0) * (after ? p.ai : p.i) + (u.out || 0) * (after ? p.ao : p.o)) / 1e6 * (u.disc || 1);
+  };
+  const readRuns = () => new Promise(res => {
+    let req; try { req = indexedDB.open('ai-kurabe'); } catch (e) { res(null); return; }
+    req.onupgradeneeded = () => { try { req.transaction.abort(); } catch (e) {} };   // まだ無いときは、こちらでは作らない
+    req.onerror = e => { if (e && e.preventDefault) e.preventDefault(); res(null); };
+    req.onblocked = () => res(null);
+    req.onsuccess = () => {
+      const db = req.result; db.onversionchange = () => db.close();
+      if (!db.objectStoreNames.contains('runs')) { db.close(); res(null); return; }
+      try {
+        const g = db.transaction('runs', 'readonly').objectStore('runs').getAll();
+        g.onsuccess = () => { db.close(); res(g.result || []); };
+        g.onerror = () => { db.close(); res(null); };
+      } catch (e) { db.close(); res(null); }
+    };
+  });
+  // 「model と usage を持つもの」を探して集める（評価・分析・まとめなど、形が分からない部分にも使う）
+  const collect = (node, out, depth) => {
+    if (!node || typeof node !== 'object' || depth > 7) return;
+    if (Array.isArray(node)) { node.forEach(x => collect(x, out, depth + 1)); return; }
+    if (typeof node.model === 'string' && node.usage && typeof node.usage === 'object') out.push(node);
+    for (const k in node) if (k !== 'usage' && k !== 'text' && k !== 'sources' && k !== 'thoughts') collect(node[k], out, depth + 1);
+  };
+  const summarize = runs => {
+    const now = new Date();
+    const d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const m0 = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const s = {day: 0, mon: 0, by: {}, unknown: 0, searches: 0, runs: 0, after: new Set()};
+    for (const r of runs) {
+      if (!r || r.deleted || typeof r.at !== 'number') continue;
+      const at = r.at * 1000; if (at < m0) continue;
+      s.runs++;
+      const items = []; collect(r.results, items, 0); collect(r.judge, items, 0); collect(r.extra, items, 0);
+      for (const it of items) {
+        if (typeof it.searches === 'number') s.searches += it.searches;
+        const usd = usdOf(it.model, it.usage, at);
+        if (usd == null) { if (it.usage.in != null || it.usage.out != null) s.unknown++; continue; }
+        const yen = usd * YEN, p = prices[it.model];
+        if (p && p.u && at > p.u) s.after.add(it.model);
+        s.mon += yen; if (at >= d0) s.day += yen;
+        const pv = it.provider || 'other'; s.by[pv] = (s.by[pv] || 0) + yen;
+      }
+    }
+    return s;
+  };
+  const yen = n => n < 10 ? (Math.round(n * 10) / 10) + '円' : Math.round(n).toLocaleString('ja-JP') + '円';
+  const level = () => {
+    if (!sum) return 0;
+    let lv = 0;
+    for (const [lim, v] of [[budget.d, sum.day], [budget.m, sum.mon]]) if (lim > 0) lv = Math.max(lv, v >= lim ? 2 : v >= lim * 0.8 ? 1 : 0);
+    return lv;
+  };
+  const render = () => {
+    if (!sum) { line.textContent = '費用の概算：まだ履歴がありません'; line.className = ''; more.textContent = ''; return; }
+    const lim = [];
+    if (budget.d > 0) lim.push('1日 ' + yen(budget.d));
+    if (budget.m > 0) lim.push('1か月 ' + yen(budget.m));
+    const lv = level();
+    line.textContent = `費用の概算：今日 約${yen(sum.day)} ・ 今月 約${yen(sum.mon)}` + (lim.length ? `（上限 ${lim.join(' / ')}）` : '') +
+      (lv === 2 ? ' ・ 上限を超えています' : lv === 1 ? ' ・ 上限の8割を超えました' : '');
+    line.className = lv === 2 ? 'over' : lv === 1 ? 'warn' : '';
+    const by = Object.keys(sum.by).sort((a, b) => sum.by[b] - sum.by[a]).map(k => `${PN[k] || 'その他'} 約${yen(sum.by[k])}`);
+    const parts = [`今月の履歴 ${sum.runs}件`];
+    if (by.length) parts.push('内訳：' + by.join('、'));
+    if (sum.searches) parts.push(`Web検索 ${sum.searches}回（検索料金は含みません）`);
+    if (sum.unknown) parts.push(`単価が分からず計算に入っていない回答 ${sum.unknown}件（設定を一度開くと単価を読み取ります）`);
+    if (sum.after.size) parts.push('キャンペーン終了後として計算したモデル：' + [...sum.after].join('、'));
+    more.textContent = parts.join('。') + '。';
+    if (lv < 2) show(over, false);
+  };
+  let busy = false, again = false;
+  const refresh = async () => {
+    if (busy) { again = true; return; }
+    busy = true;
+    try { learnPrices(); const runs = await readRuns(); sum = runs ? summarize(runs) : null; render(); }
+    catch (e) { console.warn('extras: cost', e); }
+    busy = false;
+    if (again) { again = false; refresh(); }
+  };
+  let tm = 0;
+  const soon = () => { clearTimeout(tm); tm = setTimeout(refresh, 2000); };
+  const setBudget = () => {
+    const v = x => { const n = Number(x.value); return x.value !== '' && isFinite(n) && n > 0 ? n : 0; };
+    budget = {d: v(iDay), m: v(iMon)}; save(BKEY, budget); render();
+  };
+  iDay.oninput = setBudget; iMon.oninput = setBudget;
+
+  // 上限を超えているときは、実行の前に一度たずねる
+  const block = e => {
+    if (bypass || level() < 2) return;
+    e.preventDefault(); e.stopPropagation();
+    overMsg.textContent = `費用の上限を超えています（今日 約${yen(sum.day)} ・ 今月 約${yen(sum.mon)}）。このまま実行しますか。`;
+    show(over, true); over.scrollIntoView({block: 'nearest'});
+  };
+  document.addEventListener('click', e => {
+    const b = $('#runBtn');
+    if (b && !b.disabled && e.target instanceof Node && b.contains(e.target)) block(e);
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target === $('#prompt')) block(e);
+  }, true);
+  no.onclick = () => show(over, false);
+  go.onclick = () => { show(over, false); bypass = true; try { $('#runBtn').click(); } finally { bypass = false; } };
+
+  const st = $('#status'); if (st) new MutationObserver(soon).observe(st, {childList: true, characterData: true, subtree: true});
+  const ml = $('#modelLists'); if (ml) new MutationObserver(soon).observe(ml, {childList: true});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(); });
+  window.addEventListener('kurabe-sync', soon);
+  setTimeout(refresh, 1500);
 });
 })();
