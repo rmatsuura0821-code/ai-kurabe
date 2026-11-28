@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>アプリを作る — AIモデル くらべ</title>
+<link rel="stylesheet" href="./style.css?v=w3">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="icon" href="./icon-180.png">
+<meta name="theme-color" content="#1f6f68">
+<style>
+.xb-back{color:var(--accent);text-decoration:none;font-size:14px}
+.xb-roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px}
+@media (max-width:560px){.xb-roles{grid-template-columns:1fr}}
+.xb-roles label,.xb-lim label{display:flex;flex-direction:column;gap:3px;font-size:13px;min-width:0}
+.xb-roles select,.xb-lim input{font:inherit;font-size:13px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%}
+.xb-lim{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px}
+.xb-lim label{width:9em}
+.xb-box{margin-top:10px;padding:10px 12px;border:1px solid var(--accent);border-radius:10px;font-size:13.5px}
+.xb-step{border:1px solid var(--line);border-radius:10px;padding:6px 12px;margin-top:8px}
+.xb-step summary{cursor:pointer;font-size:14px}
+.xb-step pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;margin:8px 0 4px;max-height:320px;overflow:auto}
+#bFrame{width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#fff;margin-top:10px}
+#bIssues{margin:6px 0 0;padding-left:1.3em;font-size:13.5px}
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>アプリを作る</h1>
+    <nav><a class="xb-back" href="./" data-testid="link-research">リサーチに戻る</a></nav>
+  </header>
+
+  <section class="panel">
+    <p class="muted">作りたいアプリを書くと、複数のAIが「設計 → 作成 → 動作の確認 → 点検 → 修正」を自分たちで繰り返して仕上げます。作れるのは、ブラウザだけで動く1つのHTMLファイルのアプリです。APIキーとモデル一覧は、リサーチの画面で設定したものを使います。</p>
+    <textarea id="bPrompt" data-testid="input-build-prompt" placeholder="例：家族の買い物リスト。品物を追加してチェックで消せる。スマホで使いやすく。"></textarea>
+    <div class="xb-roles">
+      <label>設計するAI <select id="bDesign" data-testid="select-build-design"></select></label>
+      <label>作成するAI <select id="bMaker" data-testid="select-build-maker"></select></label>
+      <label>点検するAI（作成とは別の会社がおすすめ） <select id="bRev1" data-testid="select-build-rev1"></select></label>
+      <label>点検するAI・2つ目（なくてもよい） <select id="bRev2" data-testid="select-build-rev2"></select></label>
+    </div>
+    <div class="xb-lim">
+      <label>費用の上限（円） <input type="number" id="bCap" min="1" step="10" value="300" inputmode="numeric" data-testid="input-build-cap"></label>
+      <label>修正の最大回数 <input type="number" id="bRounds" min="0" max="5" step="1" value="3" inputmode="numeric" data-testid="input-build-rounds"></label>
+    </div>
+    <div class="row">
+      <button class="primary" id="bStart" data-testid="button-build-start">作り始める</button>
+      <button id="bStop" disabled data-testid="button-build-stop">停止</button>
+      <span class="muted" id="bStatus" data-testid="status-build"></span>
+    </div>
+    <div class="xb-box" id="bConfirm" data-testid="box-build-confirm" style="display:none"></div>
+    <p class="muted small">作成中はこのページを開いたままにしてください。費用は概算で、各社の請求額とは一致しません。</p>
+  </section>
+
+  <section class="panel" id="bProg" style="display:none" data-testid="section-build-progress">
+    <h2>進み具合</h2>
+    <div id="bLog"></div>
+  </section>
+
+  <section class="panel" id="bOut" style="display:none" data-testid="section-build-result">
+    <h2>できあがり</h2>
+    <p id="bSummary" data-testid="text-build-summary"></p>
+    <ul id="bIssues" data-testid="list-build-issues"></ul>
+    <div class="row">
+      <button id="bDownload" data-testid="button-build-download">HTMLファイルを保存</button>
+      <button id="bCopy" data-testid="button-build-copy">コードをコピー</button>
+      <span class="muted" id="bOutMsg"></span>
+    </div>
+    <p class="muted small">下の枠は試しに動かすための場所です。安全のため、枠の中ではデータの保存と外部との通信ができません。保存したファイルを開けば、ふつうに使えます。</p>
+    <iframe id="bFrame" sandbox="allow-scripts" title="作ったアプリの試し表示" data-testid="frame-build-preview"></iframe>
+  </section>
+
+  <section class="panel">
+    <h2>これまでに作ったアプリ</h2>
+    <p class="muted small">この端末の中だけに保存されます（新しい順に8件まで）。</p>
+    <ul id="bList" class="runs" data-testid="list-builds"></ul>
+  </section>
+</main>
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const show = (e, on) => { e.style.display = on ? '' : 'none'; };
+function el(tag, attrs, text) {
+  const e = document.createElement(tag);
+  for (const k in (attrs || {})) { if (k === 'class') e.className = attrs[k]; else if (k === 'testid') e.dataset.testid = attrs[k]; else e.setAttribute(k, attrs[k]); }
+  if (text != null) e.textContent = text;
+  return e;
+}
+function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
+const PN = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
+const BASE = Object.assign({openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
+  xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai'}, load('kurabe_bases', {}));
+const YEN = 150, BKEY = 'kurabe_x_builds';
+let KEYS = {}, MODELS = {}, ac = null, spent = 0, cap = 300, unknownPrice = false, current = null;
+
+// リサーチの画面が保存した設定（キーとモデル一覧）を読む。読むだけで、書き込まない
+function readKV(names) {
+  return new Promise(res => {
+    let req; try { req = indexedDB.open('ai-kurabe'); } catch (e) { res({}); return; }
+    req.onupgradeneeded = () => { try { req.transaction.abort(); } catch (e) {} };
+    req.onerror = e => { if (e && e.preventDefault) e.preventDefault(); res({}); };
+    req.onblocked = () => res({});
+    req.onsuccess = () => {
+      const db = req.result; db.onversionchange = () => db.close();
+      if (!db.objectStoreNames.contains('kv')) { db.close(); res({}); return; }
+      const out = {}, t = db.transaction('kv', 'readonly'), s = t.objectStore('kv');
+      names.forEach(n => { const g = s.get(n); g.onsuccess = () => { out[n] = g.result; }; });
+      t.oncomplete = () => { db.close(); res(out); };
+      t.onerror = t.onabort = () => { db.close(); res(out); };
+    };
+  });
+}
+const label = k => { const i = k.indexOf(':'), p = k.slice(0, i), id = k.slice(i + 1); return (PN[p] || p) + ' / ' + id; };
+function fillSelect(sel, pick, allowNone) {
+  sel.textContent = '';
+  if (allowNone) sel.append(el('option', {value: ''}, '使わない'));
+  for (const p of Object.keys(PN)) {
+    const list = (MODELS[p] || []).filter(m => m && m.chat !== false);
+    if (!KEYS[p] || !list.length) continue;
+    const g = el('optgroup', {label: PN[p]});
+    list.forEach(m => g.append(el('option', {value: p + ':' + m.id}, m.name && m.name !== m.id ? m.name + '（' + m.id + '）' : m.id)));
+    sel.append(g);
+  }
+  if (pick && [...sel.options].some(o => o.value === pick)) sel.value = pick;
+}
+async function init() {
+  const kv = await readKV(['keys', 'models', 'selected']);
+  KEYS = kv.keys || {}; MODELS = kv.models || {};
+  const sel = Array.isArray(kv.selected) ? kv.selected : [];
+  const first = sel[0] || '';
+  const other = sel.find(k => k.split(':')[0] !== first.split(':')[0]) || '';
+  fillSelect($('#bDesign'), first); fillSelect($('#bMaker'), first); fillSelect($('#bRev1'), other || first); fillSelect($('#bRev2'), '', true);
+  if (!$('#bMaker').options.length) {
+    $('#bStart').disabled = true;
+    $('#bStatus').textContent = '先にリサーチの画面の「設定」でAPIキーを入れ、モデル一覧を取得してください。';
+  }
+  renderList();
+}
+
+// ---------- AIの呼び出し ----------
+function priceUsd(model, u) {
+  const p = load('kurabe_x_prices', {})[model];
+  if (!p) return null;
+  const after = p.u && Date.now() > p.u && p.ai != null;
+  return ((u.in || 0) * (after ? p.ai : p.i) + (u.out || 0) * (after ? p.ao : p.o)) / 1e6;
+}
+async function post(url, headers, body) {
+  const r = await fetch(url, {method: 'POST', signal: ac.signal, cache: 'no-store', headers: Object.assign({'Content-Type': 'application/json'}, headers), body: JSON.stringify(body)});
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) {
+    const e = j && j.error; const msg = (e && (e.message || e.type)) || (typeof e === 'string' && e) || (j && j.message) || ('HTTP ' + r.status);
+    const err = new Error(String(msg)); err.http = r.status; throw err;
+  }
+  return j || {};
+}
+async function callAI(key, system, user) {
+  const i = key.indexOf(':'), p = key.slice(0, i), model = key.slice(i + 1), k = KEYS[p];
+  if (!k) throw new Error((PN[p] || p) + ' のAPIキーがありません');
+  let text = '', u = {};
+  if (p === 'anthropic') {
+    const h = {'x-api-key': k, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true'};
+    const body = {model, max_tokens: 32000, system, messages: [{role: 'user', content: user}]};
+    let j;
+    try { j = await post(BASE.anthropic + '/v1/messages', h, body); }
+    catch (e) {
+      const m = /max_tokens:\s*\d+\s*>\s*(\d+)/.exec(e.message || '') || /maximum[^\d]{0,40}(\d{4,})/.exec(e.message || '');
+      if (!m) throw e;
+      body.max_tokens = parseInt(m[1], 10); j = await post(BASE.anthropic + '/v1/messages', h, body);
+    }
+    text = (j.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('');
+    u = {in: (j.usage || {}).input_tokens, out: (j.usage || {}).output_tokens};
+  } else if (p === 'gemini') {
+    const j = await post(BASE.gemini + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {'x-goog-api-key': k},
+      {contents: [{role: 'user', parts: [{text: user}]}], systemInstruction: {parts: [{text: system}]}});
+    const c = (j.candidates || [])[0] || {};
+    text = ((c.content || {}).parts || []).filter(x => !x.thought).map(x => x.text || '').join('');
+    const m = j.usageMetadata || {};
+    u = {in: m.promptTokenCount, out: (m.candidatesTokenCount || 0) + (m.thoughtsTokenCount || 0)};
+  } else {
+    const h = {Authorization: 'Bearer ' + k};
+    const chat = async () => {
+      const j = await post(BASE[p] + (p === 'deepseek' ? '/chat/completions' : '/v1/chat/completions'), h, {model, messages: [{role: 'system', content: system}, {role: 'user', content: user}]});
+      text = ((((j.choices || [])[0] || {}).message || {}).content) || '';
+      u = {in: (j.usage || {}).prompt_tokens, out: (j.usage || {}).completion_tokens};
+    };
+    if (p === 'mistral') await chat();
+    else {
+      try {
+        const j = await post(BASE[p] + (p === 'deepseek' ? '/responses' : '/v1/responses'), h, {model, input: user, instructions: system});
+        for (const it of j.output || []) if (it.type === 'message') for (const c of it.content || []) if (c.type === 'output_text') text += c.text || '';
+        u = {in: (j.usage || {}).input_tokens, out: (j.usage || {}).output_tokens};
+      } catch (e) { if (e.name === 'AbortError' || !e.http || e.http === 401 || e.http === 429) throw e; await chat(); }
+    }
+  }
+  const usd = priceUsd(model, u);
+  if (usd == null) unknownPrice = true; else spent += usd * YEN;
+  if (!text.trim()) throw new Error(label(key) + ' から本文が返ってきませんでした');
+  return text;
+}
+
+// ---------- 試しに動かす枠 ----------
+// AIが書いたコードは信用しない。sandbox には allow-scripts だけを付ける（allow-same-origin は付けない）。
+const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+const REPORTER = function (N) {
+  function s(t, m) { try { parent.postMessage({xb: N, t: t, m: String(m).slice(0, 400)}, '*'); } catch (e) {} }
+  window.addEventListener('error', function (e) { s('err', (e.message || 'エラー') + (e.lineno ? '（' + e.lineno + '行目）' : '')); });
+  window.addEventListener('unhandledrejection', function (e) { s('err', '処理の失敗: ' + ((e.reason && e.reason.message) || e.reason)); });
+  document.addEventListener('securitypolicyviolation', function (e) { s('err', '外部の読み込み・通信が止められました: ' + (e.blockedURI || e.violatedDirective)); });
+  var ce = console.error; console.error = function () { s('err', 'console.error: ' + [].join.call(arguments, ' ')); ce.apply(console, arguments); };
+  window.addEventListener('load', function () { setTimeout(function () { var b = document.body; s('ready', JSON.stringify({t: b ? b.innerText.trim().length : 0, n: b ? b.querySelectorAll('*').length : 0})); }, 1200); });
+};
+function wrap(html, nonce) {
+  const body = String(html).replace(/^\uFEFF?\s*<!doctype[^>]*>/i, '');
+  return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + CSP + '"><script>(' + REPORTER.toString() + ')("' + nonce + '")<\/script>' + body;
+}
+function mech(html) {
+  return new Promise(res => {
+    const f = $('#bFrame'), nonce = 'n' + Math.random().toString(36).slice(2), errs = [];
+    show($('#bOut'), true);
+    const done = () => { window.removeEventListener('message', on); clearTimeout(tm); res([...new Set(errs)].slice(0, 10)); };
+    const on = e => {
+      if (e.source !== f.contentWindow || !e.data || e.data.xb !== nonce) return;
+      if (e.data.t === 'err') errs.push(String(e.data.m));
+      if (e.data.t === 'ready') { try { const r = JSON.parse(e.data.m); if (!r.t && r.n < 2) errs.push('画面に何も表示されませんでした'); } catch (x) {} done(); }
+    };
+    const tm = setTimeout(() => { errs.push('読み込みが終わりませんでした'); done(); }, 8000);
+    window.addEventListener('message', on);
+    f.srcdoc = wrap(html, nonce);
+  });
+}
+
+// ---------- 指示文 ----------
+const SYS_DESIGN = 'あなたはアプリの設計者です。利用者の希望を、ブラウザだけで動く「1つのHTMLファイル」のアプリの仕様書にしてください。利用者に質問はせず、あいまいな点は妥当な仮定を置いてください。サーバーや外部サービスが必要な機能は入れず、代わりの形を提案してください。出力は日本語で、次の見出しだけにします。「概要」「画面」「機能」「合格の条件（確かめられる形で5個前後）」「置いた仮定」。コードは書きません。';
+const SYS_MAKER = 'あなたはアプリの作成者です。仕様書どおりに動くアプリを、1つのHTMLファイルで書いてください。決まり：CSSとJavaScriptはファイルの中に書く。外部のファイル・ライブラリ・フォント・画像・通信は使わない。APIキーや個人情報を書かない。画面の文言は日本語。幅390pxのスマホでも崩れない。localStorage は try/catch で囲み、使えないときはメモリ上の値で動き続ける。alert / confirm / prompt は使わない。出力は、完成したHTML全体を ```html で始まるコードブロック1つだけにし、説明文は書かない。';
+const SYS_REVIEW = 'あなたはアプリの点検者です。仕様書、HTMLのコード、実行時に出たエラーの記録を読み、問題を挙げてください。観点は、仕様どおりか、動かない箇所がないか、安全か、スマホ幅で使えるか。コードの書き方の好みは問題にしません。確かでない指摘はしません。出力は1行に1件で、行の先頭に [必須]（直さないと使えない）、[推奨]、[好み] のどれかを付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書きます。直したコードは書きません。';
+const fence = h => '```html\n' + h + '\n```';
+function extract(t) {
+  const all = [...String(t).matchAll(/```(?:html)?\s*\n([\s\S]*?)```/gi)].map(m => m[1]).filter(x => /<[a-z!]/i.test(x));
+  if (all.length) return all.sort((a, b) => b.length - a.length)[0].trim();
+  const i = String(t).search(/<!doctype html|<html[\s>]/i);
+  return i >= 0 ? String(t).slice(i).replace(/```\s*$/, '').trim() : '';
+}
+const musts = t => /^\s*必須なし/.test(t) ? [] : String(t).split('\n').map(x => x.trim()).filter(x => /^[-・*\s]*\[必須\]/.test(x)).map(x => x.replace(/^[-・*\s]*\[必須\]\s*/, '')).filter(Boolean).slice(0, 12);
+
+// ---------- 進み具合の表示 ----------
+const yen = n => n < 10 ? (Math.round(n * 10) / 10) + '円' : Math.round(n).toLocaleString('ja-JP') + '円';
+const setStatus = t => { $('#bStatus').textContent = t + '（ここまで 約' + yen(spent) + (unknownPrice ? '＋単価不明の分' : '') + '）'; };
+async function step(title, who, fn) {
+  const d = el('details', {class: 'xb-step'}), s = el('summary', null, title + (who ? ' ・ ' + who : '') + ' … 実行中'), pre = el('pre');
+  d.append(s, pre); $('#bLog').append(d); setStatus(title + 'をしています');
+  try { const out = await fn(); pre.textContent = typeof out === 'string' ? out : out.join('\n') || '問題なし'; s.textContent = title + (who ? ' ・ ' + who : '') + ' … 済'; current.log.push({title, who, text: pre.textContent.slice(0, 20000)}); return out; }
+  catch (e) { s.textContent = title + (who ? ' ・ ' + who : '') + ' … 中断'; pre.textContent = e && e.message ? e.message : ''; throw e; }
+}
+const guard = () => { if (spent >= cap) { const e = new Error('budget'); e.stop = 'budget'; throw e; } };
+async function make(key, title, user) {
+  guard();
+  let text = await step(title, label(key), () => callAI(key, SYS_MAKER, user)), h = extract(text);
+  if (!h) { guard(); text = await step(title + '（受け取り直し）', label(key), () => callAI(key, SYS_MAKER, user + '\n\n前回はHTMLを受け取れませんでした。完成したHTML全体を ```html のコードブロック1つだけで出力してください。')); h = extract(text); }
+  if (!h) throw new Error('HTMLを受け取れませんでした');
+  return h;
+}
+
+async function run(cfg) {
+  ac = new AbortController(); spent = 0; unknownPrice = false; cap = cfg.cap;
+  current = {id: Date.now(), at: Date.now(), prompt: cfg.prompt, models: cfg, spec: '', html: '', issues: [], status: '', cost: 0, log: []};
+  $('#bLog').textContent = ''; show($('#bProg'), true); show($('#bOut'), false);
+  $('#bStart').disabled = true; $('#bStop').disabled = false;
+  let html = '', issues = [], checked = false;
+  try {
+    current.spec = await step('設計', label(cfg.design), () => callAI(cfg.design, SYS_DESIGN, cfg.prompt));
+    html = await make(cfg.maker, '作成', '仕様書：\n' + current.spec);
+    let prev = '';
+    for (let round = 0; ; round++) {
+      current.html = html; checked = false;
+      const errs = await step('動作の確認', '', () => mech(html));
+      const must = [];
+      for (const rv of cfg.reviewers) {
+        guard();
+        const t = await step('点検', label(rv), () => callAI(rv, SYS_REVIEW, '仕様書：\n' + current.spec + '\n\nコード：\n' + fence(html) + '\n\n実行時のエラーの記録：\n' + (errs.length ? errs.join('\n') : 'なし')));
+        musts(t).forEach(m => must.push(m));
+      }
+      issues = errs.map(e => '実行時のエラー: ' + e).concat(must); checked = true;
+      if (!issues.length) { current.status = '完成しました'; break; }
+      if (round >= cfg.rounds) { current.status = '修正の回数の上限に達したため、ここで止めました'; break; }
+      const sig = JSON.stringify(issues);
+      if (sig === prev) { current.status = '同じ問題が続いたため、ここで止めました'; break; }
+      prev = sig;
+      html = await make(cfg.maker, '修正 ' + (round + 1) + '回目', '仕様書：\n' + current.spec + '\n\n今のコード：\n' + fence(html) + '\n\n直す問題（これだけを直し、ほかは変えない）：\n' + issues.map(x => '- ' + x).join('\n'));
+    }
+  } catch (e) {
+    if (e && e.stop === 'budget') current.status = '費用の上限に達したため、ここで止めました';
+    else if (e && e.name === 'AbortError') current.status = '停止しました';
+    else current.status = 'エラーで止まりました：' + (e && e.message ? e.message : e);
+  }
+  if (html) current.html = html;
+  current.issues = issues; current.unchecked = !!current.html && !checked; current.cost = spent; current.unknown = unknownPrice;
+  $('#bStart').disabled = false; $('#bStop').disabled = true; $('#bStatus').textContent = current.status;
+  saveBuild(current); showResult(current); renderList();
+}
+
+// ---------- 結果と一覧 ----------
+function showResult(b) {
+  current = b; show($('#bOut'), !!b.html);
+  if (!b.html) return;
+  $('#bSummary').textContent = b.status + '。費用の概算 約' + yen(b.cost || 0) + (b.unknown ? '（単価が分からないモデルの分は入っていません）' : '') + '。' +
+    (b.unchecked ? '最後の修正のあとは、確認と点検をしていません。' : '') + (b.issues && b.issues.length ? '残っている問題：' : '');
+  const ul = $('#bIssues'); ul.textContent = ''; (b.issues || []).forEach(x => ul.append(el('li', null, x)));
+  $('#bOutMsg').textContent = '';
+  $('#bFrame').srcdoc = wrap(b.html, 'view');
+}
+function builds() { const v = load(BKEY, []); return Array.isArray(v) ? v : []; }
+function saveBuild(b) {
+  let list = [b].concat(builds().filter(x => x.id !== b.id)).slice(0, 8);
+  while (list.length) { try { localStorage.setItem(BKEY, JSON.stringify(list)); return; } catch (e) { list = list.slice(0, -1); } }
+}
+function renderList() {
+  const ul = $('#bList'), list = builds(); ul.textContent = '';
+  if (!list.length) { ul.append(el('li', {class: 'muted'}, 'まだありません')); return; }
+  list.forEach(b => {
+    const li = el('li');
+    const open = el('button', {class: 'open', testid: 'button-open-build-' + b.id}, new Date(b.at).toLocaleDateString('ja-JP') + ' ' + String(b.prompt).replace(/\s+/g, ' ').slice(0, 40) + ' ・ ' + String(b.status).slice(0, 14));
+    open.onclick = () => { showResult(b); $('#bOut').scrollIntoView({block: 'start'}); };
+    const del = el('button', {class: 'link', testid: 'button-delete-build-' + b.id}, '削除');
+    del.onclick = () => {
+      if (del.dataset.arm !== '1') { del.dataset.arm = '1'; del.textContent = 'もう一度押すと削除'; return; }
+      try { localStorage.setItem(BKEY, JSON.stringify(builds().filter(x => x.id !== b.id))); } catch (e) {}
+      renderList();
+    };
+    li.append(open, del); ul.append(li);
+  });
+}
+$('#bDownload').onclick = () => {
+  if (!current || !current.html) return;
+  const a = el('a', {href: URL.createObjectURL(new Blob([current.html], {type: 'text/html'})), download: 'app-' + current.id + '.html'});
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$('#bCopy').onclick = async () => {
+  if (!current || !current.html) return;
+  try { await navigator.clipboard.writeText(current.html); $('#bOutMsg').textContent = 'コピーしました'; } catch (e) { $('#bOutMsg').textContent = 'コピーできませんでした'; }
+};
+
+// ---------- 開始の確認 ----------
+$('#bStart').onclick = () => {
+  const box = $('#bConfirm'), prompt = $('#bPrompt').value.trim();
+  if (!prompt) { $('#bStatus').textContent = '作りたいアプリの説明を入力してください。'; return; }
+  const n = (x, d, lo, hi) => { const v = Number(x.value); return isFinite(v) && x.value !== '' ? Math.min(hi, Math.max(lo, v)) : d; };
+  const cfg = {prompt, design: $('#bDesign').value, maker: $('#bMaker').value, reviewers: [...new Set([$('#bRev1').value, $('#bRev2').value].filter(Boolean))],
+    cap: n($('#bCap'), 300, 1, 100000), rounds: Math.round(n($('#bRounds'), 3, 0, 5))};
+  const prices = load('kurabe_x_prices', {}), used = [cfg.design, cfg.maker].concat(cfg.reviewers);
+  const noPrice = [...new Set(used.filter(k => !prices[k.slice(k.indexOf(':') + 1)]))];
+  const sameCo = cfg.reviewers.filter(k => k.split(':')[0] === cfg.maker.split(':')[0]);
+  const calls = 2 + (cfg.rounds + 1) * cfg.reviewers.length + cfg.rounds;
+  box.textContent = '';
+  box.append(el('div', null, '次の内容で作り始めます。設計：' + label(cfg.design) + ' ／ 作成：' + label(cfg.maker) + ' ／ 点検：' + (cfg.reviewers.map(label).join('、') || 'なし') +
+    '。費用の上限 ' + yen(cfg.cap) + '、修正は最大' + cfg.rounds + '回、AIの呼び出しは最大' + calls + '回ほどです。'));
+  if (noPrice.length) box.append(el('div', {class: 'err'}, '単価が分からないモデルがあります（' + noPrice.map(label).join('、') + '）。この分は費用の上限が働きません。リサーチの画面で「設定」を一度開くと、単価を読み取ります。'));
+  if (sameCo.length) box.append(el('div', {class: 'muted'}, '点検するAIが作成と同じ会社です。別の会社にすると、見落としに気づきやすくなります。'));
+  const row = el('div', {class: 'row'}), ok = el('button', {class: 'primary', testid: 'button-build-ok'}, '作り始める'), no = el('button', {testid: 'button-build-cancel'}, 'やめる');
+  ok.onclick = () => { show(box, false); run(cfg); }; no.onclick = () => show(box, false);
+  row.append(ok, no); box.append(row); show(box, true);
+};
+$('#bStop').onclick = () => { if (ac) ac.abort(); };
+init();
+})();
+</script>
+</body>
+</html>
