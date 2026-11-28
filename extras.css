@@ -1,0 +1,18 @@
+/* 追加機能（extras.js）の見た目 */
+.more{font-size:14px;min-width:0}
+.more summary{cursor:pointer;padding:4px 2px}
+.more[open]{flex:1 1 100%;order:5}
+.more .row{margin-top:6px}
+#xCount{font-size:13px;color:var(--muted)}
+.xtpl select,.xtpl input[type=text]{font:inherit;font-size:13px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 8px;max-width:100%}
+.xtpl select{max-width:min(260px,60vw)}
+.xtpl button,.xtpl button.primary{padding:4px 12px;font-size:13px}
+.xvars label{display:flex;align-items:center;gap:6px;font-size:13px}
+.xhist{margin:0 0 6px}
+.xhist label{display:flex;align-items:center;gap:6px}
+.runs li .xfav{flex:none;font-size:16px;line-height:1;padding:0 4px;color:var(--muted)}
+.runs li .xfav.on{color:#b26a00}
+.xguide ol{margin:4px 0 8px;padding-left:1.4em}
+.xguide li.done{color:var(--muted)}
+.xguide .st{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:6px}
+.xguide li.done .st{color:var(--accent);border-color:var(--accent)}

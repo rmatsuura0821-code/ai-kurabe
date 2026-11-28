@@ -6,6 +6,7 @@
 <title>AIモデル くらべ</title>
 <meta name="description" content="OpenAI・Claude・Gemini・Grok・DeepSeek・Mistralに同じ質問を送り、回答を並べて比べる個人用ツール">
 <link rel="stylesheet" href="./style.css?v=w3">
+<link rel="stylesheet" href="./extras.css?v=x1">
 <script>window.__API_BASE__ = '';</script>
 <link rel="manifest" href="./manifest.json">
 <link rel="apple-touch-icon" href="./icon-180.png">
@@ -74,7 +75,7 @@
     <p class="muted legend"><span class="tier t0">最上位</span><span class="tier t1">上位</span><span class="tier t2">中位</span><span class="tier t3">廉価</span>
       各社の新しい世代から順に、性能の高い順で並べています（区分はモデル名からの目安）。同じ系統の旧バージョンは「他の版」にまとめています。
       「まとめて選ぶ」は各社から1モデルずつ選び、今の選択と入れ替えます。<br>
-      金額は入力 / 出力の単価（USD・100万トークンあたり、2026年11月時点の公式価格表）。* はキャンペーン価格で、カーソルを合わせると終了日を表示します。回答ごとの概算費用は1ドル150円で換算しています（Web検索の料金は含みません）。</p>
+      金額は入力 / 出力の単価（USD・100万トークンあたり、2026年11月時点の公式価格表）。* はキャンペーン価格で、カーソルを合わせると終了日を表示します。終了日を過ぎても概算は自動では切り替わらないため、終了後は実際の料金のほうが高くなります。回答ごとの概算費用は1ドル150円で換算しています（Web検索の料金は含みません）。</p>
     <div id="modelLists" class="provs"></div>
     <div class="row">
       <button id="refresh" data-testid="button-refresh">一覧を再取得</button>
@@ -167,17 +168,22 @@
         <span class="track" aria-hidden="true"><span class="knob"></span></span>
         <span>Web検索</span>
       </label>
-      <label class="switch" title="各社の徹底調査モード。数分〜数十分かかり、料金も大きく増えます">
-        <input type="checkbox" id="deepToggle" role="switch" data-testid="toggle-deep">
-        <span class="track" aria-hidden="true"><span class="knob"></span></span>
-        <span>ディープリサーチ</span>
-      </label>
-      <label class="switch" title="急がない質問を各社のバッチ処理に回して、料金を約半額にします（結果は数分〜最大24時間後）">
-        <input type="checkbox" id="batchToggle" role="switch" data-testid="toggle-batch">
-        <span class="track" aria-hidden="true"><span class="knob"></span></span>
-        <span>あとで安く</span>
-      </label>
-      <label class="muted" title="同じモデルに同じ質問を複数回送り、回答のブレを比べます">実行回数 <select id="repeatSel" data-testid="select-repeat"><option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
+      <details class="more" id="moreOpts" data-testid="details-more">
+        <summary>その他の設定<span class="muted" id="moreInfo" data-testid="text-more-info"></span></summary>
+        <div class="row">
+          <label class="switch" title="各社の徹底調査モード。数分〜数十分かかり、料金も大きく増えます">
+            <input type="checkbox" id="deepToggle" role="switch" data-testid="toggle-deep">
+            <span class="track" aria-hidden="true"><span class="knob"></span></span>
+            <span>ディープリサーチ</span>
+          </label>
+          <label class="switch" title="急がない質問を各社のバッチ処理に回して、料金を約半額にします（結果は数分〜最大24時間後）">
+            <input type="checkbox" id="batchToggle" role="switch" data-testid="toggle-batch">
+            <span class="track" aria-hidden="true"><span class="knob"></span></span>
+            <span>あとで安く</span>
+          </label>
+          <label class="muted" title="同じモデルに同じ質問を複数回送り、回答のブレを比べます">実行回数 <select id="repeatSel" data-testid="select-repeat"><option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
+        </div>
+      </details>
       <span class="muted" id="status" data-testid="status-run"></span>
     </div>
     <p class="reco small" id="reco" hidden data-testid="text-reco"></p>
@@ -196,5 +202,6 @@
 </main>
 <script src="./backend.js?v=w3"></script>
 <script src="./app.js?v=w3"></script>
+<script src="./extras.js?v=x1"></script>
 </body>
 </html>
