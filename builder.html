@@ -16,7 +16,8 @@
 .xb-roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px}
 @media (max-width:560px){.xb-roles{grid-template-columns:1fr}}
 .xb-roles label,.xb-lim label{display:flex;flex-direction:column;gap:3px;font-size:13px;min-width:0}
-.xb-roles select,.xb-lim input{font:inherit;font-size:13px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%}
+.xb-roles select,.xb-lim input,#bVer{font:inherit;font-size:13px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%}
+#bVer{width:auto;max-width:100%}
 .xb-lim{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px}
 .xb-lim label{width:9em}
 .xb-box{margin-top:10px;padding:10px 12px;border:1px solid var(--accent);border-radius:10px;font-size:13.5px}
@@ -24,8 +25,12 @@
 .xb-step summary{cursor:pointer;font-size:14px}
 .xb-step pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;margin:8px 0 4px;max-height:320px;overflow:auto}
 .xb-diag{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:8px}
-#bFrame{width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#fff;margin-top:10px}
+.xb-list{margin:4px 0 8px;padding-left:1.3em;font-size:13.5px}
+.xb-recs{list-style:none;padding-left:0}
+.xb-recs label{display:flex;gap:6px;align-items:flex-start}
+#bFrame{display:block;width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#fff;margin-top:10px}
 #bIssues{margin:6px 0 0;padding-left:1.3em;font-size:13.5px}
+#bMoreBox{margin-top:12px}
 </style>
 </head>
 <body>
@@ -74,13 +79,34 @@
     <h2 id="bOutTitle" data-testid="title-build-result">できあがり</h2>
     <p id="bSummary" data-testid="text-build-summary"></p>
     <ul id="bIssues" data-testid="list-build-issues"></ul>
+    <div id="bChecksBox" style="display:none">
+      <p class="muted small">合格の条件（点検のAIによる判定）</p>
+      <ul id="bChecks" class="xb-list" data-testid="list-build-checks"></ul>
+    </div>
+    <div id="bRecsBox" style="display:none">
+      <p class="muted small">直すとよくなる点（推奨）。選ぶと、下の「追加の指示」に入れられます。</p>
+      <ul id="bRecs" class="xb-list xb-recs" data-testid="list-build-recs"></ul>
+      <button id="bRecsUse" data-testid="button-build-recs-use">選んだ点を追加の指示に入れる</button>
+    </div>
     <div class="row">
       <button id="bDownload" data-testid="button-build-download">HTMLファイルを保存</button>
       <button id="bCopy" data-testid="button-build-copy">コードをコピー</button>
-      <span class="muted" id="bOutMsg"></span>
+      <button id="bWidth" data-testid="button-build-width">スマホ幅で見る</button>
+      <span class="muted" id="bOutMsg" data-testid="text-build-outmsg"></span>
+    </div>
+    <div class="row" id="bVerRow" style="display:none">
+      <label class="muted small" for="bVer">表示する版</label>
+      <select id="bVer" data-testid="select-build-ver"></select>
     </div>
     <p class="muted small">下の枠は試しに動かすための場所です。安全のため、枠の中ではデータの保存と外部との通信ができません。保存したファイルを開けば、ふつうに使えます。</p>
     <iframe id="bFrame" sandbox="allow-scripts" title="作ったアプリの試し表示" data-testid="frame-build-preview"></iframe>
+    <div id="bMoreBox" style="display:none">
+      <p class="muted small">追加の指示を書くと、表示中の版を元に直します。上で選んでいるAIと、費用の上限・修正の最大回数を使います。</p>
+      <textarea id="bMore" data-testid="input-build-more" placeholder="例：ボタンを大きく。合計の個数も表示する。"></textarea>
+      <div class="row">
+        <button class="primary" id="bMoreGo" data-testid="button-build-more">この指示で直す</button>
+      </div>
+    </div>
   </section>
 
   <section class="panel" id="bProg" style="display:none" data-testid="section-build-progress">
@@ -109,9 +135,10 @@ function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); retur
 const PN = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
 const BASE = Object.assign({openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
   xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai'}, load('kurabe_bases', {}));
-const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg', VER = '2026-11-28d';
+const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg', VER = '2026-11-28e';
 const TIMEOUT = 600000, MAXOUT = 32000;   // 1回の呼び出しで待つ時間（10分）と、出力の長さの上限
 let KEYS = {}, MODELS = {}, preset = '', ac = null, spent = 0, cap = 300, unknownPrice = false, current = null, diag = [];
+let view = '', busy = false;   // view＝「表示する版」で選んだ版のコード（空なら最新）。busy＝作成中
 
 // リサーチの画面が保存した設定（キーとモデル一覧）を読む。読むだけで、書き込まない
 function readKV(names) {
@@ -292,6 +319,12 @@ function restore(c) {
   setRoles(c.v); $('#bCap').value = c.cap; $('#bRounds').value = c.rounds;
   preset = ''; mark(); return true;
 }
+// 画面で選んでいる内容を、1回分の設定にまとめる
+function readCfg(prompt) {
+  const n = (x, d, lo, hi) => { const v = Number(x.value); return isFinite(v) && x.value !== '' ? Math.min(hi, Math.max(lo, v)) : d; };
+  return {prompt, preset, design: $('#bDesign').value, specrev: $('#bSpecRev').value, maker: $('#bMaker').value, reviewers: [...new Set([$('#bRev1').value, $('#bRev2').value].filter(Boolean))],
+    cap: n($('#bCap'), 300, 1, 100000), rounds: Math.round(n($('#bRounds'), 3, 0, 5))};
+}
 async function init() {
   const kv = await readKV(['keys', 'models']);
   KEYS = kv.keys || {}; MODELS = kv.models || {};
@@ -342,10 +375,10 @@ async function post(url, headers, body) {
   for (let n = 0; ; n++) {
     try { return await postOnce(url, headers, body); }
     catch (e) {
-      const busy = e && (e.http === 429 || e.http === 503 || e.http === 529);
-      if (n >= 1 || !e || !(e.timeout || busy)) throw e;
+      const busyErr = e && (e.http === 429 || e.http === 503 || e.http === 529);
+      if (n >= 1 || !e || !(e.timeout || busyErr)) throw e;
       setStatus(e.timeout ? '応答がなかったため、やり直しています' : '混み合っているため、20秒待ってやり直しています');
-      if (busy) await sleep(20000);
+      if (busyErr) await sleep(20000);
     }
   }
 }
@@ -403,6 +436,7 @@ async function callAI(key, system, user) {
 
 // ---------- 試しに動かす枠 ----------
 // AIが書いたコードは信用しない。sandbox には allow-scripts だけを付ける（allow-same-origin は付けない）。
+// 同じ理由で、作ったアプリをこのページから別タブで開く機能は作らない（このサイトの権限で動き、保存してあるAPIキーを読めてしまうため）。
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 const REPORTER = function (N) {
   function s(t, m) { try { parent.postMessage({xb: N, t: t, m: String(m).slice(0, 400)}, '*'); } catch (e) {} }
@@ -436,7 +470,7 @@ function mech(html) {
 const SYS_DESIGN = 'あなたはアプリの設計者です。利用者の希望を、ブラウザだけで動く「1つのHTMLファイル」のアプリの仕様書にしてください。利用者に質問はせず、あいまいな点は妥当な仮定を置いてください。サーバーや外部サービスが必要な機能は入れず、代わりの形を提案してください。出力は日本語で、次の見出しだけにします。「概要」「画面」「機能」「合格の条件（確かめられる形で5個前後）」「置いた仮定」。コードは書きません。';
 const SYS_SPECREV = 'あなたは仕様書の点検者です。利用者の希望と仕様書を読み、作り始める前に直すべき問題を挙げてください。観点は、希望が抜けていないか、1つのHTMLファイルだけでは作れない機能がないか、合格の条件が確かめられる形か、矛盾がないか。確かでない指摘はしません。出力は1行に1件で、行の先頭に [必須]（直さないと作れない・希望に合わない）、[推奨]、[好み] のどれかを付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書きます。仕様書の書き直しはしません。';
 const SYS_MAKER = 'あなたはアプリの作成者です。仕様書どおりに動くアプリを、1つのHTMLファイルで書いてください。決まり：CSSとJavaScriptはファイルの中に書く。外部のファイル・ライブラリ・フォント・画像・通信は使わない。APIキーや個人情報を書かない。画面の文言は日本語。幅390pxのスマホでも崩れない。localStorage は try/catch で囲み、使えないときはメモリ上の値で動き続ける。alert / confirm / prompt は使わない。出力は、完成したHTML全体を ```html で始まるコードブロック1つだけにし、説明文は書かない。';
-const SYS_REVIEW = 'あなたはアプリの点検者です。仕様書、HTMLのコード、実行時に出たエラーの記録を読み、問題を挙げてください。観点は、仕様どおりか、動かない箇所がないか、安全か、スマホ幅で使えるか。コードの書き方の好みは問題にしません。確かでない指摘はしません。出力は1行に1件で、行の先頭に [必須]（直さないと使えない）、[推奨]、[好み] のどれかを付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書きます。直したコードは書きません。';
+const SYS_REVIEW = 'あなたはアプリの点検者です。仕様書、HTMLのコード、実行時に出たエラーの記録を読み、問題を挙げてください。観点は、仕様どおりか、動かない箇所がないか、安全か、スマホ幅で使えるか。コードの書き方の好みは問題にしません。確かでない指摘はしません。出力は1行に1件で、行の先頭に [必須]（直さないと使えない）、[推奨]、[好み] のどれかを付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書き、[推奨] や [好み] があれば次の行から続けます。最後に、仕様書の「合格の条件」を1つずつ、行の先頭に [合格] か [不合格] を付けて書きます。直したコードは書きません。';
 const fence = h => '```html\n' + h + '\n```';
 function extract(t) {
   const all = [...String(t).matchAll(/```(?:html)?\s*\n([\s\S]*?)```/gi)].map(m => m[1]).filter(x => /<[a-z!]/i.test(x));
@@ -444,7 +478,10 @@ function extract(t) {
   const i = String(t).search(/<!doctype html|<html[\s>]/i);
   return i >= 0 ? String(t).slice(i).replace(/```\s*$/, '').trim() : '';
 }
-const musts = t => /^\s*必須なし/.test(t) ? [] : String(t).split('\n').map(x => x.trim()).filter(x => /^[-・*\s]*\[必須\]/.test(x)).map(x => x.replace(/^[-・*\s]*\[必須\]\s*/, '')).filter(Boolean).slice(0, 12);
+// 行の先頭の [必須] [推奨] などの印で、指摘を取り出す
+const tagged = (t, tag) => String(t).split('\n').map(x => x.trim()).filter(x => x.replace(/^[-・*\s]+/, '').indexOf('[' + tag + ']') === 0).map(x => x.replace(/^[-・*\s]*\[[^\]]+\]\s*/, '')).filter(Boolean).slice(0, 12);
+const musts = t => /^\s*必須なし/.test(t) ? [] : tagged(t, '必須');
+const checks = t => String(t).split('\n').map(x => /^[-・*\s]*\[(合格|不合格)\]\s*(.+)/.exec(x.trim())).filter(Boolean).map(m => ({ok: m[1] === '合格', t: m[2]})).slice(0, 12);
 
 // ---------- エラーの説明と、キーの伏せ字 ----------
 function explain(e) {
@@ -471,10 +508,12 @@ function redact(t) {
 const yen = n => n < 10 ? (Math.round(n * 10) / 10) + '円' : Math.round(n).toLocaleString('ja-JP') + '円';
 const setStatus = t => { $('#bStatus').textContent = t + '（ここまで 約' + yen(spent) + (unknownPrice ? '＋単価不明の分' : '') + '）'; };
 // 作っている途中の見本を、進み具合と同時に見せる（版ができるたびに入れ替わる）
-function live(round) {
+function live(name) {
   $('#bOutTitle').textContent = '作成中の見本';
-  $('#bSummary').textContent = (round ? '修正' + round + '回目の版' : '最初の版') + 'を表示しています。確認と点検が終わるまで、内容は変わることがあります。';
-  $('#bIssues').textContent = ''; $('#bOutMsg').textContent = ''; show($('#bOut'), true);
+  $('#bSummary').textContent = '「' + name + '」を表示しています。確認と点検が終わるまで、内容は変わることがあります。';
+  $('#bIssues').textContent = ''; $('#bOutMsg').textContent = '';
+  ['#bChecksBox', '#bRecsBox', '#bVerRow', '#bMoreBox'].forEach(s => show($(s), false));
+  show($('#bOut'), true);
 }
 async function step(title, who, fn) {
   const d = el('details', {class: 'xb-step'}), s = el('summary', null, title + (who ? ' ・ ' + who : '') + ' … 実行中'), pre = el('pre');
@@ -493,12 +532,57 @@ async function make(key, title, user) {
   return h;
 }
 
+// ---------- 版の履歴（新しい順に5つまで残す。最後の要素がいつも最新） ----------
+const vers = b => Array.isArray(b.vers) && b.vers.length ? b.vers : (b.html ? [{t: '保存された版', h: b.html}] : []);
+function addVer(t, h) {
+  const v = current.vers;
+  if (v.length && v[v.length - 1].h === h) return;
+  v.push({t, h}); while (v.length > 5) v.shift();
+}
+
+// ---------- 作成の流れ ----------
+function begin(cfg) {
+  ac = new AbortController(); spent = 0; unknownPrice = false; cap = cfg.cap; diag = []; busy = true; view = '';
+  $('#bLog').textContent = ''; show($('#bProg'), true);
+  $('#bStart').disabled = true; $('#bMoreGo').disabled = true; $('#bStop').disabled = false;
+}
+const fail = e => e && e.stop === 'budget' ? '費用の上限に達したため、ここで止めました' : e && e.name === 'AbortError' ? '停止しました' : 'エラーで止まりました：' + redact(explain(e));
+// 動作の確認 → 点検 → 修正 の繰り返し。st を書き換えながら進み、終わり方の文を返す
+async function loop(cfg, st, name) {
+  let prev = '';
+  for (let round = 0; ; round++) {
+    const vname = round ? name + 'の修正' + round + '回目' : name;
+    current.html = st.html; st.checked = false; addVer(vname, st.html); live(vname);
+    const errs = await step('動作の確認', '', () => mech(st.html));
+    const must = [], recs = []; let chk = [];
+    for (const rv of cfg.reviewers) {
+      guard();
+      const t = await step('点検', label(rv), () => callAI(rv, SYS_REVIEW, '仕様書：\n' + current.spec + '\n\nコード：\n' + fence(st.html) + '\n\n実行時のエラーの記録：\n' + (errs.length ? errs.join('\n') : 'なし')));
+      musts(t).forEach(m => must.push(m)); tagged(t, '推奨').forEach(m => recs.push(m));
+      if (!chk.length) chk = checks(t);
+    }
+    st.issues = errs.map(e => '実行時のエラー: ' + e).concat(must); st.recs = [...new Set(recs)].slice(0, 12); st.checks = chk; st.checked = true;
+    if (!st.issues.length) return '完成しました';
+    if (round >= cfg.rounds) return '修正の回数の上限に達したため、ここで止めました';
+    const sig = JSON.stringify(st.issues);
+    if (sig === prev) return '同じ問題が続いたため、ここで止めました';
+    prev = sig;
+    st.html = await make(cfg.maker, '修正 ' + (round + 1) + '回目', '仕様書：\n' + current.spec + '\n\n今のコード：\n' + fence(st.html) + '\n\n直す問題（これだけを直し、ほかは変えない）：\n' + st.issues.map(x => '- ' + x).join('\n'));
+  }
+}
+// base＝これまでにかかった費用（追加の指示のときに、前回までの分を足す）
+function finish(st, status, base) {
+  if (st.html) current.html = st.html;
+  current.status = status; current.issues = st.issues; current.recs = st.recs; current.checks = st.checks;
+  current.unchecked = !!current.html && !st.checked; current.cost = base + spent; current.unknown = (base ? !!current.unknown : false) || unknownPrice;
+  current.log = (current.log || []).slice(-30);
+  busy = false; $('#bStart').disabled = false; $('#bMoreGo').disabled = false; $('#bStop').disabled = true; $('#bStatus').textContent = status;
+  saveBuild(current); showResult(current); renderList();
+}
 async function run(cfg) {
-  ac = new AbortController(); spent = 0; unknownPrice = false; cap = cfg.cap; diag = [];
-  current = {id: Date.now(), at: Date.now(), prompt: cfg.prompt, models: cfg, spec: '', html: '', issues: [], status: '', cost: 0, log: []};
-  $('#bLog').textContent = ''; show($('#bProg'), true); show($('#bOut'), false);
-  $('#bStart').disabled = true; $('#bStop').disabled = false;
-  let html = '', issues = [], checked = false;
+  current = {id: Date.now(), at: Date.now(), prompt: cfg.prompt, models: cfg, spec: '', html: '', issues: [], recs: [], checks: [], status: '', cost: 0, log: [], vers: [], more: []};
+  begin(cfg); show($('#bOut'), false);
+  const st = {html: '', issues: [], recs: [], checks: [], checked: false}; let status;
   try {
     current.spec = await step('設計', label(cfg.design), () => callAI(cfg.design, SYS_DESIGN, cfg.prompt));
     if (cfg.specrev) {
@@ -510,44 +594,47 @@ async function run(cfg) {
         current.spec = await step('設計の見直し', label(cfg.design), () => callAI(cfg.design, SYS_DESIGN, cfg.prompt + '\n\n前の仕様書：\n' + current.spec + '\n\n点検で出た問題（これを直した仕様書を、全体を書き直して出力する）：\n' + m.map(x => '- ' + x).join('\n')));
       }
     }
-    html = await make(cfg.maker, '作成', '仕様書：\n' + current.spec);
-    let prev = '';
-    for (let round = 0; ; round++) {
-      current.html = html; checked = false; live(round);
-      const errs = await step('動作の確認', '', () => mech(html));
-      const must = [];
-      for (const rv of cfg.reviewers) {
-        guard();
-        const t = await step('点検', label(rv), () => callAI(rv, SYS_REVIEW, '仕様書：\n' + current.spec + '\n\nコード：\n' + fence(html) + '\n\n実行時のエラーの記録：\n' + (errs.length ? errs.join('\n') : 'なし')));
-        musts(t).forEach(m => must.push(m));
-      }
-      issues = errs.map(e => '実行時のエラー: ' + e).concat(must); checked = true;
-      if (!issues.length) { current.status = '完成しました'; break; }
-      if (round >= cfg.rounds) { current.status = '修正の回数の上限に達したため、ここで止めました'; break; }
-      const sig = JSON.stringify(issues);
-      if (sig === prev) { current.status = '同じ問題が続いたため、ここで止めました'; break; }
-      prev = sig;
-      html = await make(cfg.maker, '修正 ' + (round + 1) + '回目', '仕様書：\n' + current.spec + '\n\n今のコード：\n' + fence(html) + '\n\n直す問題（これだけを直し、ほかは変えない）：\n' + issues.map(x => '- ' + x).join('\n'));
-    }
+    st.html = await make(cfg.maker, '作成', '仕様書：\n' + current.spec);
+    status = await loop(cfg, st, '最初の版');
+  } catch (e) { status = fail(e); }
+  finish(st, status, 0);
+}
+// 追加の指示で直す。表示中の版（view）を元にして、いま画面で選んでいるAIで直す
+async function refine(text) {
+  const b = current, base = view || b.html, cfg = readCfg(b.prompt), oldSpec = b.spec || '';
+  b.vers = vers(b); b.log = b.log || []; b.more = (b.more || []).concat(text);
+  b.spec = oldSpec + '\n\n追加の指示（仕様書のほかの部分より優先する）：\n- ' + text;
+  begin(cfg);
+  const st = {html: b.html, issues: b.issues || [], recs: b.recs || [], checks: b.checks || [], checked: !b.unchecked}; let status, made = false;
+  try {
+    const h = await make(cfg.maker, '追加の指示で修正', '仕様書：\n' + b.spec + '\n\n今のコード：\n' + fence(base) + '\n\n利用者からの追加の指示（これを反映し、ほかは変えない）：\n' + text);
+    st.html = h; made = true;
+    status = await loop(cfg, st, '追加の指示' + b.more.length);
   } catch (e) {
-    if (e && e.stop === 'budget') current.status = '費用の上限に達したため、ここで止めました';
-    else if (e && e.name === 'AbortError') current.status = '停止しました';
-    else current.status = 'エラーで止まりました：' + redact(explain(e));
+    status = fail(e);
+    if (!made) { b.spec = oldSpec; b.more.pop(); status += '（追加の指示は反映されていません）'; }
   }
-  if (html) current.html = html;
-  current.issues = issues; current.unchecked = !!current.html && !checked; current.cost = spent; current.unknown = unknownPrice;
-  $('#bStart').disabled = false; $('#bStop').disabled = true; $('#bStatus').textContent = current.status;
-  saveBuild(current); showResult(current); renderList();
+  finish(st, status, b.cost || 0);
 }
 
 // ---------- 結果と一覧 ----------
 function showResult(b) {
-  current = b; show($('#bOut'), !!b.html);
+  current = b; view = ''; show($('#bOut'), !!b.html);
   if (!b.html) return;
   $('#bOutTitle').textContent = /^完成/.test(b.status || '') ? 'できあがり' : '途中まで作ったもの';
   $('#bSummary').textContent = b.status + '。費用の概算 約' + yen(b.cost || 0) + (b.unknown ? '（単価が分からないモデルの分は入っていません）' : '') + '。' +
     (b.unchecked ? '最後の修正のあとは、確認と点検をしていません。' : '') + (b.issues && b.issues.length ? '残っている問題：' : '');
   const ul = $('#bIssues'); ul.textContent = ''; (b.issues || []).forEach(x => ul.append(el('li', null, x)));
+  const ck = $('#bChecks'); ck.textContent = ''; (b.checks || []).forEach(c => ck.append(el('li', null, (c.ok ? '○ ' : '× ') + c.t)));
+  show($('#bChecksBox'), !!(b.checks && b.checks.length));
+  const rc = $('#bRecs'); rc.textContent = '';
+  (b.recs || []).forEach(x => { const li = el('li'), lb = el('label'), cb = el('input', {type: 'checkbox'}); cb.value = x; lb.append(cb, el('span', null, x)); li.append(lb); rc.append(li); });
+  show($('#bRecsBox'), !!(b.recs && b.recs.length));
+  const sel = $('#bVer'), vs = vers(b); sel.textContent = '';
+  vs.forEach((v, i) => sel.append(el('option', {value: String(i)}, v.t + (i === vs.length - 1 ? '（最新）' : ''))));
+  sel.value = String(vs.length - 1); show($('#bVerRow'), vs.length > 1);
+  const go = $('#bMoreGo'); go.dataset.arm = ''; go.textContent = 'この指示で直す';
+  $('#bMore').value = ''; show($('#bMoreBox'), true);
   $('#bOutMsg').textContent = '';
   $('#bFrame').srcdoc = wrap(b.html, 'view');
 }
@@ -562,9 +649,10 @@ function renderList() {
   list.forEach(b => {
     const li = el('li');
     const open = el('button', {class: 'open', testid: 'button-open-build-' + b.id}, new Date(b.at).toLocaleDateString('ja-JP') + ' ' + String(b.prompt).replace(/\s+/g, ' ').slice(0, 40) + ' ・ ' + String(b.status).slice(0, 14));
-    open.onclick = () => { showResult(b); $('#bOut').scrollIntoView({block: 'start'}); };
+    open.onclick = () => { if (busy) { $('#bStatus').textContent = '作成中は、ほかのアプリを開けません。'; return; } showResult(b); $('#bOut').scrollIntoView({block: 'start'}); };
     const del = el('button', {class: 'link', testid: 'button-delete-build-' + b.id}, '削除');
     del.onclick = () => {
+      if (busy) return;
       if (del.dataset.arm !== '1') { del.dataset.arm = '1'; del.textContent = 'もう一度押すと削除'; return; }
       try { localStorage.setItem(BKEY, JSON.stringify(builds().filter(x => x.id !== b.id))); } catch (e) {}
       renderList();
@@ -573,13 +661,42 @@ function renderList() {
   });
 }
 $('#bDownload').onclick = () => {
-  if (!current || !current.html) return;
-  const a = el('a', {href: URL.createObjectURL(new Blob([current.html], {type: 'text/html'})), download: 'app-' + current.id + '.html'});
+  const h = current && (view || current.html);
+  if (!h) return;
+  const a = el('a', {href: URL.createObjectURL(new Blob([h], {type: 'text/html'})), download: 'app-' + current.id + '.html'});
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
 $('#bCopy').onclick = async () => {
-  if (!current || !current.html) return;
-  try { await navigator.clipboard.writeText(current.html); $('#bOutMsg').textContent = 'コピーしました'; } catch (e) { $('#bOutMsg').textContent = 'コピーできませんでした'; }
+  const h = current && (view || current.html);
+  if (!h) return;
+  try { await navigator.clipboard.writeText(h); $('#bOutMsg').textContent = 'コピーしました'; } catch (e) { $('#bOutMsg').textContent = 'コピーできませんでした'; }
+};
+$('#bWidth').onclick = () => {
+  const f = $('#bFrame'), on = !f.style.maxWidth;
+  f.style.maxWidth = on ? '390px' : ''; $('#bWidth').textContent = on ? '全幅で見る' : 'スマホ幅で見る';
+};
+$('#bVer').onchange = () => {
+  if (busy || !current) return;
+  const vs = vers(current), i = Number($('#bVer').value), v = vs[i];
+  if (!v) return;
+  view = i === vs.length - 1 ? '' : v.h;
+  $('#bFrame').srcdoc = wrap(v.h, 'view');
+  $('#bOutMsg').textContent = view ? '「' + v.t + '」を表示しています。保存・コピー・追加の指示は、この版が対象です。' : '';
+};
+$('#bRecsUse').onclick = () => {
+  const xs = [...document.querySelectorAll('#bRecs input:checked')].map(c => c.value);
+  if (!xs.length) { $('#bOutMsg').textContent = '点を1つ以上選んでください。'; return; }
+  const m = $('#bMore'), old = m.value.trim();
+  m.value = (old ? old + '\n' : '') + xs.join('\n'); m.focus();
+};
+$('#bMoreGo').onclick = () => {
+  const go = $('#bMoreGo'), t = $('#bMore').value.trim();
+  if (busy || !current || !current.html) return;
+  if (!t) { $('#bOutMsg').textContent = '追加の指示を入力してください。'; return; }
+  if (!$('#bMaker').value) { $('#bOutMsg').textContent = '作成するAIを選んでください。'; return; }
+  if (go.dataset.arm !== '1') { go.dataset.arm = '1'; go.textContent = 'もう一度押すと開始（費用の上限 ' + yen(readCfg('').cap) + '）'; return; }
+  go.dataset.arm = ''; go.textContent = 'この指示で直す';
+  refine(t);
 };
 
 // ---------- 診断情報（APIキー・依頼文・コードは入れない） ----------
@@ -609,9 +726,7 @@ $('#bDiag').onclick = async () => {
 $('#bStart').onclick = () => {
   const box = $('#bConfirm'), prompt = $('#bPrompt').value.trim();
   if (!prompt) { $('#bStatus').textContent = '作りたいアプリの説明を入力してください。'; return; }
-  const n = (x, d, lo, hi) => { const v = Number(x.value); return isFinite(v) && x.value !== '' ? Math.min(hi, Math.max(lo, v)) : d; };
-  const cfg = {prompt, preset, design: $('#bDesign').value, specrev: $('#bSpecRev').value, maker: $('#bMaker').value, reviewers: [...new Set([$('#bRev1').value, $('#bRev2').value].filter(Boolean))],
-    cap: n($('#bCap'), 300, 1, 100000), rounds: Math.round(n($('#bRounds'), 3, 0, 5))};
+  const cfg = readCfg(prompt);
   const used = [cfg.design, cfg.specrev, cfg.maker].concat(cfg.reviewers).filter(Boolean);
   const noPrice = [...new Set(used.filter(k => !priceRec(k.slice(k.indexOf(':') + 1))))];
   const sameCo = cfg.reviewers.filter(k => k.split(':')[0] === cfg.maker.split(':')[0]);
