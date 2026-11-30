@@ -19,7 +19,7 @@ const sleep = (ms, signal) => new Promise((res, rej) => {
   if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(abortErr()); }, {once: true});
 });
 const abortErr = () => new DOMException('Aborted', 'AbortError');
-const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
+const newId = () => {let id=Date.now()*1000+Math.floor(Math.random()*1000);while(RUNS.has(id)||BATCHES.has(id))id++;if(!Number.isSafeInteger(id)||id<=0)throw Error('履歴IDを安全に発行できません');return id;};
 const clone = x => JSON.parse(JSON.stringify(x));
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
 
@@ -1737,7 +1737,7 @@ window.fetch = async (input, init = {}) => {
     return out instanceof Response ? out : jsonResp(out);
   } catch (e) {
     if (e && e.name === 'AbortError') throw e;
-    return jsonResp({detail: e.message || String(e)}, e.status || 500);
+    return jsonResp({detail:e?.message||(e==null?'保存処理が中断されました。':String(e))},e?.status||500);
   }
 };
 
