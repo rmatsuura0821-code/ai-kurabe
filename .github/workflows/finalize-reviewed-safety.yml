@@ -1,0 +1,153 @@
+name: Finalize reviewed safety fixes
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/finalize-reviewed-safety.yml
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: finalize-reviewed-safety
+  cancel-in-progress: false
+jobs:
+  finalize:
+    if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated test browsers
+        continue-on-error: true
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium webkit
+      - name: Apply guarded candidates, run all suites, publish and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import hashlib,json,os,pathlib,subprocess,time,urllib.request
+          P=pathlib.Path
+          ROOT=P.cwd()
+          REPORT='dev/final-safety-results.json'
+          CODE=['backend.js','index.html','dev/data_safety_smoke.py']
+          SUITES=[('stream-recovery',['node','dev/stream-recovery-regression.cjs'],'dev/stream-recovery-results.json',9),('browser-safety',['python','dev/browser_safety_smoke.py'],'dev/browser-safety-results.json',40),('data-safety',['python','dev/data_safety_smoke.py'],'dev/data-safety-results.json',16)]
+          REPORTS=[s[2] for s in SUITES]+[REPORT]
+          original={p:P(p).read_bytes() for p in CODE}
+          state={'source_commit':os.environ['GITHUB_SHA'],'status':'preparing','suites':{},'publication':{'status':'not_attempted'},'limitations':['Synthetic provider responses, not paid API testing','Linux WebKit, not iPhone Safari','Browser suite blocks CDN scripts and tests the fallback renderer']}
+          source_pushed=False
+          git_failed=False
+          candidate=None
+
+          def sha(data):return hashlib.sha256(data).hexdigest()
+          def blob(data):return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          def git(*args):return subprocess.run(['git',*args],check=True,capture_output=True,text=True).stdout.strip()
+          def save():P(REPORT).write_text(json.dumps(state,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+          def commit(paths,message):
+              global git_failed
+              try:
+                  head=git('rev-parse','HEAD')
+                  assert git('ls-remote','origin','refs/heads/main').split()[0]==head,'main advanced; refusing to merge untested changes'
+                  git('diff','--check');git('add','--',*paths)
+                  if subprocess.run(['git','diff','--cached','--quiet']).returncode==0:return head
+                  git('config','user.name','github-actions[bot]');git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
+                  git('commit','-m',message);git('push','origin','HEAD:main')
+                  return git('rev-parse','HEAD')
+              except Exception:
+                  git_failed=True;raise
+
+          def replace_many(path,expected,changes):
+              raw=P(path).read_bytes();text=raw.decode('utf-8')
+              if any(old in text for old,new,count in changes):
+                  assert blob(raw)==expected,'Unexpected source: '+path
+                  for old,new,count in changes:
+                      assert text.count(old)==count,'Unexpected replacement count: '+path
+                      text=text.replace(old,new)
+                  P(path).write_text(text,encoding='utf-8')
+              else:
+                  for old,new,count in changes:assert text.count(new)==count,'Expected reviewed fix missing: '+path
+
+          def gh(method,suffix,body=None):
+              payload=None if body is None else json.dumps(body).encode()
+              req=urllib.request.Request('https://api.github.com/repos/rmatsuura0821-code/ai-kurabe'+suffix,data=payload,method=method,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','Content-Type':'application/json','User-Agent':'ai-kurabe-final-safety'})
+              with urllib.request.urlopen(req,timeout=20) as r:return json.load(r)
+
+          def public_files(expected,revision):
+              files=[]
+              for name,digest in expected.items():
+                  url='https://rmatsuura0821-code.github.io/ai-kurabe/'+name+'?finalize='+revision+'-'+str(time.time_ns())
+                  try:
+                      with urllib.request.urlopen(url,timeout=10) as r:actual=sha(r.read())
+                      files.append({'path':name,'matches_checkout':actual==digest,'remote_sha256':actual,'checkout_sha256':digest})
+                  except Exception as exc:files.append({'path':name,'matches_checkout':False,'error':str(exc)[:300]})
+              return {'status':'matches_checkout' if all(x['matches_checkout'] for x in files) else 'not_current_or_unavailable','url':'https://rmatsuura0821-code.github.io/ai-kurabe/','files':files}
+
+          try:
+              replace_many('backend.js','fafdb11c152b0345d93b5188700b8a4cd49574dd',[
+                  ("const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);","const newId = () => {let id=Date.now()*1000+Math.floor(Math.random()*1000);while(RUNS.has(id)||BATCHES.has(id))id++;if(!Number.isSafeInteger(id)||id<=0)throw Error('履歴IDを安全に発行できません');return id;};",1),
+                  ("return jsonResp({detail: e.message || String(e)}, e.status || 500);","return jsonResp({detail:e?.message||(e==null?'保存処理が中断されました。':String(e))},e?.status||500);",1)])
+              replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[("./backend.js?v=20261130-safety2","./backend.js?v=20261130-safety3",1)])
+              replace_many('dev/data_safety_smoke.py','0aacb0c8a14b0d59ea0d4837a64d9d537a8467ba',[
+                  ("evaluate('IDBObjectStore.prototype.put=window.originalPut')","evaluate('()=>{IDBObjectStore.prototype.put=window.originalPut;}')",3),
+                  ("assert not r['ok'];assert await snapshot(a)==before","assert not r['ok'] and r.get('status')==500;assert await snapshot(a)==before",2)])
+              subprocess.run(['node','--check','backend.js'],check=True)
+              compile(P('dev/data_safety_smoke.py').read_text(),'data_safety_smoke.py','exec')
+              expected={p:sha(P(p).read_bytes()) for p in ['index.html','app.js','backend.js','builder.html']}
+              state['candidate_files_sha256']=expected
+              for name,command,path,count in SUITES:
+                  P(path).unlink(missing_ok=True)
+                  try:
+                      result=subprocess.run(command,capture_output=True,text=True,timeout=180)
+                      if command[0]=='node':P(path).write_text(result.stdout,encoding='utf-8')
+                      data=json.loads(P(path).read_text())
+                      passed=result.returncode==0 and data.get('passed')==count and data.get('failed')==0
+                      state['suites'][name]={'passed':data.get('passed'),'failed':data.get('failed'),'expected':count,'successful':passed}
+                  except Exception as exc:
+                      data={'suite':name,'passed':0,'failed':1,'error':str(exc)[:1000]}
+                      P(path).write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+                      state['suites'][name]={'passed':0,'failed':1,'expected':count,'successful':False}
+                  data['tested_candidate_files_sha256']=expected
+                  P(path).write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+              assert all(x['successful'] for x in state['suites'].values()),'Candidate did not pass every suite; production code will not be committed'
+              state['status']='tests_passed_publication_pending';save()
+              candidate=commit(CODE+REPORTS,'Fix history ID collisions and aborted saves after all safety checks pass')
+              source_pushed=True
+              state['validated_commit']=candidate
+              meta=gh('GET','/pages')
+              assert meta.get('html_url')=='https://rmatsuura0821-code.github.io/ai-kurabe/','Unexpected Pages site; refusing publication'
+              source=meta.get('source') or {}
+              state['pages_configuration']={'build_type':meta.get('build_type'),'source':source}
+              assert meta.get('build_type')=='legacy' and source.get('branch')=='main' and source.get('path')=='/','Pages is not branch-based main/root; configuration will not be changed'
+              assert git('ls-remote','origin','refs/heads/main').split()[0]==candidate,'main advanced before publication'
+              gh('POST','/pages/builds',{})
+              state['publication']={'status':'build_requested','url':meta['html_url']}
+              deadline=time.monotonic()+300
+              while time.monotonic()<deadline:
+                  state['publication']=public_files(expected,candidate)
+                  if state['publication']['status']=='matches_checkout':break
+                  time.sleep(10)
+              assert state['publication']['status']=='matches_checkout','Public file verification timed out; do not claim publication completed'
+              state['status']='complete'
+          except Exception as exc:
+              state['error']=str(exc)[:1500]
+              state['status']='tests_passed_publication_incomplete' if source_pushed else 'candidate_not_applied'
+              if not source_pushed:
+                  for path,raw in original.items():P(path).write_bytes(raw)
+          finally:
+              if candidate:
+                  for name,command,path,count in SUITES:
+                      if P(path).exists():
+                          data=json.loads(P(path).read_text());data['validated_commit']=candidate
+                          if name=='browser-safety' and state['publication'].get('status')=='matches_checkout':data['public_probe']=state['publication']
+                          P(path).write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+              save()
+              if not git_failed:
+                  try:commit([p for p in REPORTS if P(p).exists()],'Record final safety verification and public deployment status')
+                  except Exception as exc:
+                      state['status']='report_push_failed';state['error']=str(exc)[:1000];save()
+              print(json.dumps(state,ensure_ascii=False,indent=2))
+              if state['status']!='complete':raise SystemExit(1)
