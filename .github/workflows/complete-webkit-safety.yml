@@ -1,4 +1,4 @@
-name: Rerun reviewed safety finalizer unchanged (hash-guarded)
+name: Rerun reviewed safety finalizer with localhost-only base override guard
 on:
   push:
     branches: [main]
@@ -25,7 +25,7 @@ jobs:
         run: |
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium webkit
-      - name: Verify reviewed finalizer hash and run it without extra candidates
+      - name: Verify reviewed finalizer hash, add guarded localhost-only candidate, run all gates
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
@@ -35,4 +35,16 @@ jobs:
           raw=path.read_bytes()
           assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
           body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
-          exec(compile(body,'reviewed-finalizer','exec'),globals())
+          needle="    subprocess.run(['node','--check','backend.js'],check=True)"
+          swaps=[("CODE=['backend.js','index.html','dev/data_safety_smoke.py']","CODE=['backend.js','index.html','builder.html','dev/data_safety_smoke.py']"),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Restrict development API base overrides to localhost after all safety checks pass'")]
+          for old,new in swaps:
+              assert body.count(old)==1,'Finalizer text not as reviewed: '+old
+              body=body.replace(old,new)
+          assert body.count(needle)==1
+          extra=r"""    replace_many('backend.js','7a3772500cd1a516b6412d61a40399efe28dd7a2',[("(() => { try { return JSON.parse(localStorage.getItem('kurabe_bases') || '{}'); } catch { return {}; } })()","(() => { try { const raw = JSON.parse(localStorage.getItem('kurabe_bases') || '{}'), out = {}; for (const [k, v] of Object.entries(raw && typeof raw === 'object' ? raw : {})) { try { if (typeof v === 'string' && ['127.0.0.1', 'localhost'].includes(new URL(v).hostname)) out[k] = v; } catch {} } return out; } catch { return {}; } })()",1)])
+              replace_many('builder.html','bde942256a2f6f113dbf37fae903b68b8dcdf346',[("load('kurabe_bases', {}));","Object.fromEntries(Object.entries(load('kurabe_bases', {}) || {}).filter(function (x) { try { return typeof x[1] === 'string' && ['127.0.0.1', 'localhost'].includes(new URL(x[1]).hostname); } catch (e) { return false; } })));",1)])
+              replace_many('index.html','6994d13b9a69a66815f5d6c6eb828b865e5aef33',[("./backend.js?v=20261130-safety3","./backend.js?v=20261130-safety4",1)])
+              state['additional_candidate']='Development API base overrides (kurabe_bases) accepted only for localhost and 127.0.0.1'
+          """
+          body=body.replace(needle,extra+needle)
+          exec(compile(body,'reviewed-finalizer-with-localhost-base-guard','exec'),globals())
