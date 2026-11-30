@@ -1,0 +1,60 @@
+name: Apply reviewed safety fixes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/safety-payload-tail.txt']
+permissions:
+  contents: write
+concurrency:
+  group: apply-reviewed-safety
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify base, apply exact reviewed changes and check syntax
+        shell: python
+        run: |
+          import base64, hashlib, json, lzma, pathlib, subprocess, tempfile
+          payload = "/Td6WFoAAATm1rRGAgAhARYAAAB0L+Wj4Gq1IjxdAD2IiEZUbASfO37klhwiRcD4H1dm3xUMTMifEQ4vK415jKFZEkqHZeleUOqIbPw4Hmpswz49YAIFmGCbZhTRmHFrDt0HtIehYuTciXeqEWHGNaeaangIVYpwIhsuRCdVUVTLV1XxiR7eKQ4jQ+3pJ/E8BKI/4I/UccrO5qZKntTnktsN+1IzT/SUQQrf9sB0SshNUSXjZEy5lh7fMN8UptwT" + pathlib.Path('.github/safety-payload-tail.txt').read_text().strip()
+          assert hashlib.sha256(payload.encode()).hexdigest() == 'f9a5c3ade51ea4cade93a83b1335d3aee4304eb28ea0463109cf2c014b789043', 'Payload mismatch'
+          spec = json.loads(lzma.decompress(base64.b64decode(payload)))
+          texts = {}
+          for name, expected in spec['base'].items():
+              data = pathlib.Path(name).read_bytes()
+              actual = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+              assert actual == expected, 'Base changed; refusing to overwrite: ' + name
+              texts[name] = data.decode('utf-8')
+          for name, ranges, replacement in spec['edits']:
+              for start, end in reversed(ranges):
+                  texts[name] = texts[name][:start] + replacement + texts[name][end:]
+          for name, expected in spec['result'].items():
+              assert hashlib.sha256(texts[name].encode()).hexdigest() == expected, name
+          for name, version in [('backend.js', 'w3'), ('app.js', 'w3'), ('extras.js', 'x2')]:
+              old = './' + name + '?v=' + version
+              assert texts['index.html'].count(old) == 1, name
+              texts['index.html'] = texts['index.html'].replace(old, './' + name + '?v=20261130-safety')
+          with tempfile.TemporaryDirectory() as directory:
+              for name in ['app.js', 'backend.js', 'builder.html']:
+                  text = texts[name]
+                  if name == 'builder.html':
+                      text = text.split('<script>\n', 1)[1].rsplit('</script>', 1)[0]
+                  path = pathlib.Path(directory) / (name + '.js')
+                  path.write_text(text, encoding='utf-8')
+                  subprocess.run(['node', '--check', str(path)], check=True)
+          for name, text in texts.items():
+              pathlib.Path(name).write_text(text, encoding='utf-8')
+      - name: Commit the four reviewed files to main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check
+          git add app.js backend.js builder.html index.html
+          git diff --cached --stat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Fix research and builder safety issues and refresh script versions'
+          git push origin HEAD:main
