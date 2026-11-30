@@ -1,12 +1,12 @@
 {
   "suite": "browser-safety",
-  "source_commit": "cd25212bd8c1c6aa0e1583bcbf07094ad8d5d8fe",
+  "source_commit": "0febad798e7a05ffe66d986b59a062f4bc04d379",
   "playwright": "1.51.0",
   "files_sha256": {
-    "index.html": "af8defb4d8207a547b55a5cd1104d5587df35af6fa8fa328eac0cc11215a96a5",
+    "index.html": "f19fbcd3dfd2243133fa0d6de67fad37f29c5f7afa42b75ea5f191857cb89d03",
     "app.js": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
-    "backend.js": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
-    "builder.html": "bfbfb55ad93654583e5f81177fc1fa4c53b6b5425fd890867324dc0637206b76",
+    "backend.js": "09601bc920cffdfd71539ace7d441fa7df16cf90ee03d385415e8241107de4ca",
+    "builder.html": "b88b9b9de8ba6728b97ac54eaa669385c6a3bf6759f12092be06604d92c6e1b7",
     "extras.js": "9e0338f87efb8095d2cf82ee6335fb0f65b47b9880c9737f9bf67d4bc99859f3"
   },
   "checks": [
@@ -292,14 +292,14 @@
     "Public Pages probe does not deploy or change the live site"
   ],
   "public_probe": {
-    "status": "matches_checkout",
+    "status": "not_current_or_unavailable",
     "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
     "files": [
       {
         "path": "index.html",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "af8defb4d8207a547b55a5cd1104d5587df35af6fa8fa328eac0cc11215a96a5",
-        "checkout_sha256": "af8defb4d8207a547b55a5cd1104d5587df35af6fa8fa328eac0cc11215a96a5"
+        "checkout_sha256": "f19fbcd3dfd2243133fa0d6de67fad37f29c5f7afa42b75ea5f191857cb89d03"
       },
       {
         "path": "app.js",
@@ -309,15 +309,15 @@
       },
       {
         "path": "backend.js",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
-        "checkout_sha256": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab"
+        "checkout_sha256": "09601bc920cffdfd71539ace7d441fa7df16cf90ee03d385415e8241107de4ca"
       },
       {
         "path": "builder.html",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "bfbfb55ad93654583e5f81177fc1fa4c53b6b5425fd890867324dc0637206b76",
-        "checkout_sha256": "bfbfb55ad93654583e5f81177fc1fa4c53b6b5425fd890867324dc0637206b76"
+        "checkout_sha256": "b88b9b9de8ba6728b97ac54eaa669385c6a3bf6759f12092be06604d92c6e1b7"
       }
     ]
   },
@@ -325,10 +325,9 @@
   "failed": 0,
   "complete_variants": 4,
   "tested_candidate_files_sha256": {
-    "index.html": "af8defb4d8207a547b55a5cd1104d5587df35af6fa8fa328eac0cc11215a96a5",
+    "index.html": "f19fbcd3dfd2243133fa0d6de67fad37f29c5f7afa42b75ea5f191857cb89d03",
     "app.js": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
-    "backend.js": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
-    "builder.html": "bfbfb55ad93654583e5f81177fc1fa4c53b6b5425fd890867324dc0637206b76"
-  },
-  "validated_commit": "52242ac71fe15ecae7b2e0520504fe7f1ab6d5d8"
+    "backend.js": "09601bc920cffdfd71539ace7d441fa7df16cf90ee03d385415e8241107de4ca",
+    "builder.html": "b88b9b9de8ba6728b97ac54eaa669385c6a3bf6759f12092be06604d92c6e1b7"
+  }
 }

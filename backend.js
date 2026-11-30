@@ -8,7 +8,7 @@ const realFetch = window.fetch.bind(window);
 const BASE = Object.assign({
   openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
   xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai', github: 'https://api.github.com',
-}, (() => { try { return JSON.parse(localStorage.getItem('kurabe_bases') || '{}'); } catch { return {}; } })());
+}, (() => { try { const raw = JSON.parse(localStorage.getItem('kurabe_bases') || '{}'), out = {}; for (const [k, v] of Object.entries(raw && typeof raw === 'object' ? raw : {})) { try { if (typeof v === 'string' && ['127.0.0.1', 'localhost'].includes(new URL(v).hostname)) out[k] = v; } catch {} } return out; } catch { return {}; } })());
 const PROVIDERS = ['openai', 'anthropic', 'gemini', 'xai', 'deepseek', 'mistral'];
 const PNAME = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
 const HEARTBEAT = 10000;

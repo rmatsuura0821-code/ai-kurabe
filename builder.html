@@ -148,7 +148,7 @@ function el(tag, attrs, text) {
 function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
 const PN = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
 const BASE = Object.assign({openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
-  xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai'}, load('kurabe_bases', {}));
+  xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai'}, Object.fromEntries(Object.entries(load('kurabe_bases', {}) || {}).filter(function (x) { try { return typeof x[1] === 'string' && ['127.0.0.1', 'localhost'].includes(new URL(x[1]).hostname); } catch (e) { return false; } })));
 const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg', OKEY = 'kurabe_x_bopt', VER = '2026-11-30-safety';
 const TIMEOUT = 600000, MAXOUT = 32000;   // 1回の呼び出しで待つ時間（10分）と、出力の長さの上限
 let KEYS = {}, MODELS = {}, preset = '', ac = null, spent = 0, cap = 300, unknownPrice = false, current = null, diag = [];
