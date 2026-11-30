@@ -1,0 +1,54 @@
+{
+  "suite": "data-safety",
+  "source_commit": "2691c40d46b9b35191f64853068aaa00c9dd19ef",
+  "backend_sha256": "a9c707c8118e7aabd5b805977411656d4b74e1c7cd43b31808ef32c3c77a599a",
+  "checks": [
+    {
+      "engine": "chromium",
+      "name": "concurrent creation retains twelve records",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "name": "cross-tab result and metadata updates merge",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "name": "quota-style failure preserves existing records",
+      "passed": false,
+      "error": "Error('Page.evaluate: TypeError: Illegal invocation\\n    at UtilityScript.evaluate (<anonymous>:241:19)\\n    at UtilityScript.<anonymous> (<anonymous>:1:44)')"
+    },
+    {
+      "engine": "webkit",
+      "name": "concurrent creation retains twelve records",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "name": "cross-tab result and metadata updates merge",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "name": "quota-style failure preserves existing records",
+      "passed": false,
+      "error": "Error('Page.evaluate: TypeError: Can only call IDBObjectStore.put on instances of IDBObjectStore')"
+    }
+  ],
+  "web_locks": {
+    "chromium": true,
+    "webkit": true
+  },
+  "external_requests": {
+    "chromium": [],
+    "webkit": []
+  },
+  "limitations": [
+    "Isolated synthetic IndexedDB data only",
+    "Timestamp/random collision is deliberately forced, not an observed loss of real history",
+    "Linux WebKit is not iPhone Safari"
+  ],
+  "passed": 4,
+  "failed": 2
+}
