@@ -1,7 +1,7 @@
 {
   "suite": "data-safety",
-  "source_commit": "2691c40d46b9b35191f64853068aaa00c9dd19ef",
-  "backend_sha256": "a9c707c8118e7aabd5b805977411656d4b74e1c7cd43b31808ef32c3c77a599a",
+  "source_commit": "20e688f65644797d70842686759b4a8257eb7d99",
+  "backend_sha256": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
   "checks": [
     {
       "engine": "chromium",
@@ -16,8 +16,32 @@
     {
       "engine": "chromium",
       "name": "quota-style failure preserves existing records",
-      "passed": false,
-      "error": "Error('Page.evaluate: TypeError: Illegal invocation\\n    at UtilityScript.evaluate (<anonymous>:241:19)\\n    at UtilityScript.<anonymous> (<anonymous>:1:44)')"
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "name": "aborted save preserves existing records",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "name": "invalid and prototype-polluting backups rejected atomically",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "name": "valid backup restored and visible in other tab",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "name": "multi-store backup abort rolls back all stores",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "name": "forced timestamp and random collision cannot overwrite a record",
+      "passed": true
     },
     {
       "engine": "webkit",
@@ -32,8 +56,28 @@
     {
       "engine": "webkit",
       "name": "quota-style failure preserves existing records",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "name": "aborted save preserves existing records",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "name": "invalid and prototype-polluting backups rejected atomically",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "name": "valid backup restored and visible in other tab",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "name": "multi-store backup abort rolls back all stores",
       "passed": false,
-      "error": "Error('Page.evaluate: TypeError: Can only call IDBObjectStore.put on instances of IDBObjectStore')"
+      "error": "Error(\"Page.evaluate: TypeError: undefined is not an object (evaluating 'r.id')\")"
     }
   ],
   "web_locks": {
@@ -49,6 +93,12 @@
     "Timestamp/random collision is deliberately forced, not an observed loss of real history",
     "Linux WebKit is not iPhone Safari"
   ],
-  "passed": 4,
-  "failed": 2
+  "passed": 14,
+  "failed": 1,
+  "tested_candidate_files_sha256": {
+    "index.html": "af8defb4d8207a547b55a5cd1104d5587df35af6fa8fa328eac0cc11215a96a5",
+    "app.js": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
+    "backend.js": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
+    "builder.html": "bfbfb55ad93654583e5f81177fc1fa4c53b6b5425fd890867324dc0637206b76"
+  }
 }

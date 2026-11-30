@@ -1,7 +1,7 @@
 {
   "suite": "stream-recovery",
   "source": "backend.js",
-  "backend_sha256": "a9c707c8118e7aabd5b805977411656d4b74e1c7cd43b31808ef32c3c77a599a",
+  "backend_sha256": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
   "total": 9,
   "passed": 9,
   "failed": 0,
@@ -42,5 +42,11 @@
       "name": "Normal OpenAI response completes",
       "passed": true
     }
-  ]
+  ],
+  "tested_candidate_files_sha256": {
+    "index.html": "af8defb4d8207a547b55a5cd1104d5587df35af6fa8fa328eac0cc11215a96a5",
+    "app.js": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
+    "backend.js": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
+    "builder.html": "bfbfb55ad93654583e5f81177fc1fa4c53b6b5425fd890867324dc0637206b76"
+  }
 }
