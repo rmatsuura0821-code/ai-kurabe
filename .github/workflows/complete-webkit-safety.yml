@@ -1,4 +1,4 @@
-name: Complete reviewed safety checks with WebKit candidate
+name: Rerun reviewed safety finalizer unchanged (hash-guarded)
 on:
   push:
     branches: [main]
@@ -25,7 +25,7 @@ jobs:
         run: |
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium webkit
-      - name: Verify reviewed finalizer and run cursor-read candidate through all gates
+      - name: Verify reviewed finalizer hash and run it without extra candidates
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
@@ -35,30 +35,4 @@ jobs:
           raw=path.read_bytes()
           assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
           body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
-          needle="    subprocess.run(['node','--check','backend.js'],check=True)"
-          assert body.count(needle)==1
-          extra=r"""    cursor_old = "all: s => tx(s, 'readonly', st => st.getAll()),"
-              cursor_new = "all: async store => {const d=await open();return new Promise((res,rej)=>{const t=d.transaction(store,'readonly'),out=[],q=t.objectStore(store).openCursor();q.onsuccess=()=>{const c=q.result;if(c){out.push(c.value);c.continue();}};t.oncomplete=()=>res(out);t.onerror=t.onabort=()=>rej(t.error||Error('保存データを読み取れませんでした'));});},"
-              backend_text = P('backend.js').read_text()
-              if cursor_old in backend_text:
-                  assert backend_text.count(cursor_old) == 1
-                  P('backend.js').write_text(backend_text.replace(cursor_old,cursor_new),encoding='utf-8')
-              else:
-                  assert cursor_new in backend_text, 'Expected cursor reader missing'
-              test_path = P('dev/data_safety_smoke.py')
-              test_text = test_path.read_text()
-              before = 'async()=>{const b=await Kurabe.exportAll(false);return JSON.stringify('
-              after = 'async()=>{try{const b=await Kurabe.exportAll(false);return JSON.stringify('
-              ending = 'settings:b.settings});}'
-              ending_fixed = 'settings:b.settings});}catch(e){throw Error(e?.stack||String(e));}}'
-              if before in test_text:
-                  assert test_text.count(before) == 1 and test_text.count(ending) == 1
-                  test_text = test_text.replace(before,after).replace(ending,ending_fixed)
-                  compile(test_text,str(test_path),'exec')
-                  test_path.write_text(test_text,encoding='utf-8')
-              else:
-                  assert after in test_text and ending_fixed in test_text
-              state['additional_candidate']='Cursor-based IndexedDB reads without filtering; detailed rollback error stacks'
-          """
-          body=body.replace(needle,extra+needle)
-          exec(compile(body,'reviewed-finalizer-with-webkit-candidate','exec'),globals())
+          exec(compile(body,'reviewed-finalizer','exec'),globals())

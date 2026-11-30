@@ -1,5 +1,5 @@
 """Synthetic IndexedDB data-safety tests. No provider keys or paid API requests."""
-import asyncio, hashlib, json, os, subprocess, sys, time
+import asyncio, hashlib, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 from urllib.request import urlopen
 from urllib.parse import urlparse
@@ -13,8 +13,8 @@ async def snapshot(page):
 async def imported(page,body):
     return await page.evaluate("async raw=>{try{return{ok:true,value:await Kurabe.importAll(JSON.parse(raw))};}catch(e){return{ok:false,error:String(e)};}}",json.dumps(body))
 def backup(record_id):return {'app':'ai-kurabe','version':1,'runs':[{'id':record_id,'prompt':'restored fixture','at':1700000000,'results':[]}],'batches':[],'settings':{'selected':[]}}
-async def variant(browser,engine,report):
-    ctx=await browser.new_context();blocked=[]
+async def variant(ctx,engine,report):
+    blocked=[]
     async def route(rt):
         u=urlparse(rt.request.url)
         if u.hostname=='127.0.0.1' and u.port==9400:
@@ -43,14 +43,14 @@ async def variant(browser,engine,report):
             before=await snapshot(a)
             await b.evaluate("()=>{window.originalPut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){if(this.name==='runs')throw new DOMException('synthetic quota','QuotaExceededError');return window.originalPut.apply(this,args);};}")
             try:r=await api(b,'/api/runs/'+str(shared['id'])+'/data','PUT',{'extra':{'mustNotPersist':True}})
-            finally:await b.evaluate('IDBObjectStore.prototype.put=window.originalPut')
-            assert not r['ok'];assert await snapshot(a)==before
+            finally:await b.evaluate('()=>{IDBObjectStore.prototype.put=window.originalPut;}')
+            assert not r['ok'] and r.get('status')==500;assert await snapshot(a)==before
         async def aborted_write():
             before=await snapshot(a)
             await b.evaluate("()=>{window.originalPut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){const q=window.originalPut.apply(this,args);if(this.name==='runs'){const tx=this.transaction;q.addEventListener('success',()=>tx.abort(),{once:true});}return q;};}")
             try:r=await api(b,'/api/runs/'+str(shared['id'])+'/data','PUT',{'extra':{'mustNotPersist':True}})
-            finally:await b.evaluate('IDBObjectStore.prototype.put=window.originalPut')
-            assert not r['ok'];assert await snapshot(a)==before
+            finally:await b.evaluate('()=>{IDBObjectStore.prototype.put=window.originalPut;}')
+            assert not r['ok'] and r.get('status')==500;assert await snapshot(a)==before
         async def invalid_backups():
             before=await snapshot(a)
             for prototype in [False,True]:
@@ -68,7 +68,7 @@ async def variant(browser,engine,report):
             data['settings']['selected']=['openai:must-not-save']
             await a.evaluate("()=>{window.originalPut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){const q=window.originalPut.apply(this,args);if(this.name==='batches'){const tx=this.transaction;q.addEventListener('success',()=>tx.abort(),{once:true});}return q;};}")
             try:r=await imported(a,data)
-            finally:await a.evaluate('IDBObjectStore.prototype.put=window.originalPut')
+            finally:await a.evaluate('()=>{IDBObjectStore.prototype.put=window.originalPut;}')
             assert not r['ok'];assert await snapshot(b)==before
         async def collision():
             for p in pages:await p.evaluate('()=>{window.originalNow=Date.now;window.originalRandom=Math.random;Date.now=()=>1700000000000;Math.random=()=>0;}')
@@ -95,13 +95,15 @@ async def run(report):
     async with async_playwright() as p:
         for engine in ['chromium','webkit']:
             try:
-                browser=await getattr(p,engine).launch()
-                try:await variant(browser,engine,report)
-                finally:await browser.close()
+                if engine=='webkit':await variant(await p.webkit.launch_persistent_context(tempfile.mkdtemp()),engine,report)
+                else:
+                    browser=await p.chromium.launch()
+                    try:await variant(await browser.new_context(),engine,report)
+                    finally:await browser.close()
             except Exception as exc:report['checks'].append({'engine':engine,'name':'setup or teardown','passed':False,'error':repr(exc)[:1000]})
 def main():
     os.chdir(ROOT)
-    report={'suite':'data-safety','source_commit':os.getenv('GITHUB_SHA','local'),'backend_sha256':hashlib.sha256((ROOT/'backend.js').read_bytes()).hexdigest(),'checks':[],'web_locks':{},'external_requests':{},'limitations':['Isolated synthetic IndexedDB data only','Timestamp/random collision is deliberately forced, not an observed loss of real history','Linux WebKit is not iPhone Safari']}
+    report={'suite':'data-safety','source_commit':os.getenv('GITHUB_SHA','local'),'backend_sha256':hashlib.sha256((ROOT/'backend.js').read_bytes()).hexdigest(),'checks':[],'web_locks':{},'external_requests':{},'limitations':['Isolated synthetic IndexedDB data only','Timestamp/random collision is deliberately forced, not an observed loss of real history','Linux WebKit is not iPhone Safari','WebKit runs in a persistent context: Playwright 1.51.0 ephemeral WebKit keeps added records after an aborted transaction (dev/idb_abort_repro.py on branch diag/idb-abort-repro)']}
     server=subprocess.Popen([sys.executable,'-m','http.server','9400','--bind','127.0.0.1'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         for _ in range(50):
