@@ -17,7 +17,14 @@ const CONCURRENCY = 4;
 let state = {keys: {}, models: Object.fromEntries(PROVIDERS.map(p => [p, []])), notes: {}};
 function blankOpts() { return Object.fromEntries(['common', ...PROVIDERS].map(k => [k, {}])); }
 let selected = new Set();
-let controller = null;
+let controller=null;
+let operationBusy=false,storageDirty=false;
+async function exclusiveOperation(fn,args){
+ if(operationBusy){$('#status').textContent='別の処理を実行中です。終了または停止を待ってください。';return;}operationBusy=true;
+ try{return await fn(...args);}catch(e){$('#status').textContent='処理を完了できませんでした: '+e.message;}
+ finally{operationBusy=false;if(storageDirty){storageDirty=false;reloadSettings().catch(()=>{});}if(currentRun)currentRun.busy=null;for(const[s,disabled]of [['#runBtn',false],['#stopBtn',true],['#jRun',false],['#jStop',true],['#fuSend',false],['#debBtn',false],['#fuStop',true]]){const e=$(s);if(e)e.disabled=disabled;}}
+}
+
 
 async function api(path, opts = {}) {
   const r = await fetch(API + path, {credentials: 'same-origin', ...opts,
@@ -30,6 +37,7 @@ async function api(path, opts = {}) {
   return r.json();
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function safeSourceUrl(url){try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)?u.href:'#';}catch{return '#';}}
 function md(text) {
   if (window.marked && window.DOMPurify) {
     try { return DOMPurify.sanitize(marked.parse(text, {breaks: true})); } catch {}
@@ -615,7 +623,7 @@ $('#historyBtn').onclick = () => toggle('#history');
 // 各ターン（最初の回答・続けての質問・討論）を「ユニット」として扱う。表示先の要素は EL、親のカードは PARENT に持つ
 const EL = new WeakMap(), PARENT = new WeakMap();
 const turnsOf = it => [it, ...(it.follow || [])];
-function lastDone(it) { const t = turnsOf(it).filter(u => u.text && u.text.trim()); return t[t.length - 1] || null; }
+function lastDone(it) { const t = turnsOf(it).filter(u => u.text && u.text.trim() && !u.error); return t[t.length - 1] || null; }
 const REVISED = '## 修正後の回答';
 function finalText(it) {
   const u = lastDone(it); if (!u) return '';
@@ -635,7 +643,7 @@ function makeCard(item) {
   const c = document.createElement('article'); c.className = 'card';
   const idx = document.querySelectorAll('#results .card').length;
   c.dataset.testid = `card-result-${idx}`;
-  c.innerHTML = `<header><b>${esc(DR_AGENTS[item.model] || item.model)}${item.rep ? ` <span class="rep">#${item.rep}</span>` : ''}</b><span class="muted">${LABEL[item.provider] || item.provider}${item.deep ? '・ディープリサーチ' : ''}</span></header>
+  c.innerHTML = `<header><b>${esc(DR_AGENTS[item.model] || item.model)}${item.rep ? ` <span class="rep">#${esc(item.rep)}</span>` : ''}</b><span class="muted">${esc(LABEL[item.provider] || item.provider)}${item.deep ? '・ディープリサーチ' : ''}</span></header>
     <div class="body thread"><div class="u u0"><span class="spin"></span> <span class="muted">待機中</span></div></div>
     <footer><span class="muted meta"></span><span>
       <button class="link wide" data-testid="button-expand-${idx}">拡大</button>
@@ -659,12 +667,12 @@ function makeCard(item) {
     e.target.textContent = on ? '閉じる' : '拡大';
     document.body.classList.toggle('noscroll', on);
   };
-  c.querySelector('.retry').onclick = async () => {
+  c.querySelector('.retry').onclick=async()=>exclusiveOperation(async()=>{
     const u = turnsOf(item).at(-1);   // 最後のターンを答え直す
     u.search = null;   // 再実行は今のWeb検索スイッチに従う
     await runOne(u, new AbortController().signal);
-    if (currentRun) { saveCurrent(); renderAfter(); }
-  };
+    if(currentRun){await saveCurrent();renderAfter();}
+  },[]);
   return c;
 }
 const fmtSec = s => s >= 120 ? `${Math.floor(s / 60)}分${Math.round(s % 60)}秒` : `${s}秒`;
@@ -692,7 +700,7 @@ function paintResult(u) {
   if (u.notes && u.notes.length) html += `<p class="note">${u.notes.map(esc).join(' / ')}</p>`;
   if (u.sources && u.sources.length) {
     html += `<details class="srcs"><summary>参考にしたページ ${u.sources.length}件</summary><ol>` +
-      u.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('') + '</ol></details>';
+      u.sources.map(s => `<li><a href="${esc(safeSourceUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('') + '</ol></details>';
   }
   body.innerHTML = html || '<span class="muted">（空の回答）</span>';
   body.querySelectorAll('a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
@@ -715,6 +723,7 @@ function historyFor(item, u) {
 async function runOne(u, signal) {
   const item = PARENT.get(u) || u, {body, meta} = EL.get(u);
   const isSub = u !== item;
+  u.pending=false;delete u.batchId;
   u.text = ''; u.error = null; u.notes = []; u.usage = null; u.seconds = null; u.thinking = false;
   u.searches = 0; u.sources = []; u.thoughts = ''; u._tp = 0; if (u.search == null) u.search = $('#searchToggle').checked;
   if (item.deep) u.search = true;
@@ -722,7 +731,7 @@ async function runOne(u, signal) {
   u.opt = item.provider === 'gemini' && item.deep ? '' : optLabel(item.provider);
   body.innerHTML = `<span class="spin"></span> <span class="muted">${item.deep ? 'ディープリサーチ中…（数分〜数十分かかります）' : '回答中…'}</span>`;
   meta.textContent = '';
-  let painted = 0;
+  let painted=0,streamComplete=false;
   try {
     const r = await fetch(API + '/api/ask', {method: 'POST', signal, credentials: 'same-origin',
       headers: {'Content-Type': 'application/json'},
@@ -745,7 +754,7 @@ async function runOne(u, signal) {
         if (ev.usage) u.usage = ev.usage;
         if (ev.note) u.notes.push(ev.note);
         if (ev.error) u.error = ev.error;
-        if (ev.done) u.seconds = ev.seconds;
+        if(ev.done){u.seconds=ev.seconds;streamComplete=true;}
         if (ev.ping != null && !u.text) {
           const el = body.querySelector('.elapsed') || body.appendChild(Object.assign(document.createElement('span'), {className: 'muted elapsed'}));
           el.textContent = ev.ping >= 120 ? `（${Math.floor(ev.ping / 60)}分${ev.ping % 60}秒経過）` : `（${ev.ping}秒経過）`;
@@ -771,6 +780,7 @@ async function runOne(u, signal) {
         body.innerHTML = md(u.text) + '<span class="spin"></span>';
       }
     }
+    if(!streamComplete)throw Error('完了通知の前に通信が終了しました。途中の回答です。');
   } catch (e) {
     u.error = signal.aborted ? '停止しました'
       : /load failed|failed to fetch|network|networkerror/i.test(e.message)
@@ -828,7 +838,7 @@ async function submitAnswerBatch(run) {
   const later = new Set();
   for (const job of r.jobs) for (const k of job.keys) {
     const it = run.items[+k];
-    if (job.status === 'pending') { it.pending = true; it.batch = true; later.add(it); paintResult(it); }
+    if (job.status === 'pending') { it.pending=true;it.batch=true;it.batchId=job.id; later.add(it); paintResult(it); }
     else it.notes.push((job.note || 'バッチの送信に失敗しました') + '。すぐに実行しました');
   }
   const reason = Object.fromEntries((r.skipped || []).map(x => [x.key, x.reason]));
@@ -837,41 +847,22 @@ async function submitAnswerBatch(run) {
   return run.items.filter(it => !later.has(it));
 }
 // 結果が届いているか確かめて反映する
-async function checkBatches(run) {
-  if (!run || !run.id) return false;
-  let list;
-  try { list = (await api(`/api/batch?run_id=${run.id}&check=1`)).batches; } catch { return false; }
-  let changedA = false, changedJ = false;
-  for (const b of list) {
-    if (b.status === 'pending') continue;
-    for (const [k, res] of Object.entries(b.results || {})) {
-      if (b.kind === 'answer') {
-        const it = run.items[+k]; if (!it || !it.pending) continue;
-        it.pending = false;
-        if (res.error) { it.error = 'バッチ: ' + res.error; it.notes = it.notes || []; }
-        else applyEvents(it, res.events);
-        if (run === currentRun) paintResult(it);
-        changedA = true;
-      } else if (b.kind === 'judge' && run.judge) {
-        const j = run.judge.judges[+k]; if (!j || !j.pending) continue;
-        j.pending = false;
-        if (res.error) j.error = 'バッチ: ' + res.error;
-        else { applyEvents(j, res.events); delete j.sources; delete j.searches; }
-        finishJudge(run.judge, j);
-        changedJ = true;
-      }
-    }
-    if (!b.applied) api(`/api/batch/${b.id}/applied`, {method: 'POST'}).catch(() => {});
-  }
-  if (changedA) await saveCurrent(run);
-  if (changedJ) await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: run.judge})}).catch(() => {});
-  if ((changedA || changedJ) && run === currentRun) {
-    renderAfter();
-    if (!hasPending(run)) $('#status').textContent = 'バッチの結果が届きました（履歴に保存しました）';
-  }
-  refreshBatchInfo();
-  if (hasPending(run)) watchBatches(run);
-  return changedA || changedJ;
+async function checkBatches(run){
+ if(!run||!run.id)return false;let list;try{list=(await api(`/api/batch?run_id=${run.id}&check=1`)).batches;}catch{return false;}
+ let changedA=false,changedJ=false;const ack=[],acceptedUnits=[];
+ for(const b of list){if(b.status==='pending'||b.applied)continue;let accepted=false;
+ for(const[k,res]of Object.entries(b.results||{})){
+ const unit=b.kind==='answer'?run.items[+k]:b.kind==='judge'&&run.judge?run.judge.judges[+k]:null;if(!unit||!unit.pending)continue;
+ if(unit.batchId!=null?String(unit.batchId)!==String(b.id):list.filter(x=>!x.applied&&x.kind===b.kind&&x.results&&k in x.results).length!==1)continue;
+ unit.pending=false;acceptedUnits.push(unit);accepted=true;
+ if(res.error){unit.error='バッチ: '+res.error;unit.notes=unit.notes||[];}else applyEvents(unit,res.events);
+ if(b.kind==='answer'){changedA=true;if(run===currentRun)paintResult(unit);}else{delete unit.sources;delete unit.searches;finishJudge(run.judge,unit);changedJ=true;}
+ }if(accepted)ack.push(b.id);}
+ try{if(changedA)await saveCurrent(run);if(changedJ)await api(`/api/runs/${run.id}/judge`,{method:'PUT',body:JSON.stringify({judge:run.judge})});}
+ catch(e){for(const unit of acceptedUnits)unit.pending=true;throw e;}
+ for(const id of ack)await api(`/api/batch/${id}/applied`,{method:'POST'});
+ if((changedA||changedJ)&&run===currentRun){renderAfter();if(!hasPending(run))$('#status').textContent='バッチの結果が届きました（履歴に保存しました）';}
+ refreshBatchInfo();if(hasPending(run))watchBatches(run);return changedA||changedJ;
 }
 let bTimer = null;
 function watchBatches(run) {
@@ -917,10 +908,12 @@ function askConfirm(msg, okLabel = '実行する') {
 
 // ---------- 実行 ----------
 let currentRun = null;
-const pickUnit = u => { const {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch} = u;
-  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch}; };
+const pickUnit = u => { const {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId}=u;
+  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId}; };
 const serItem = it => ({...pickUnit(it), deep: !!it.deep, follow: (it.follow || []).map(pickUnit)});
-async function saveCurrent(run = currentRun) {
+const saveQueues=new WeakMap();
+function saveCurrent(run=currentRun){if(!run)return Promise.resolve();const next=(saveQueues.get(run)||Promise.resolve()).catch(()=>{}).then(()=>saveCurrentImpl(run));saveQueues.set(run,next);return next;}
+async function saveCurrentImpl(run=currentRun){
   if (!run) return;
   const results = run.items.map(serItem);
   try {
@@ -929,14 +922,14 @@ async function saveCurrent(run = currentRun) {
       run.id = r.id; if (!run.genre) run.genre = r.genre;
       if (run === currentRun) renderRunbar();
     } else await api(`/api/runs/${run.id}/data`, {method: 'PUT', body: JSON.stringify({results})});
-  } catch {}
+  }catch(e){$('#status').textContent='履歴の保存に失敗しました: '+e.message;throw e;}
 }
-function saveExtra(extra) {
-  const run = currentRun;
-  if (run && run.id) return api(`/api/runs/${run.id}/data`, {method: 'PUT', body: JSON.stringify({extra})}).catch(() => {});
+function saveExtra(extra,run=currentRun){
+  if (run && run.id) return api(`/api/runs/${run.id}/data`, {method: 'PUT', body: JSON.stringify({extra})});
 }
 
-async function runAll() {
+async function runAll(...args){return exclusiveOperation(runAllImpl,args);}
+async function runAllImpl() {
   const prompt = $('#prompt').value.trim();
   if (!prompt) return $('#prompt').focus();
   let items = [...selected].map(k => { const i = k.indexOf(':'); return {provider: k.slice(0, i), model: k.slice(i + 1)}; })
@@ -967,7 +960,8 @@ async function runAll() {
   let now = items;
   if (!deep && $('#batchToggle').checked) now = await submitAnswerBatch(currentRun);
   let done = 0; $('#status').textContent = now.length ? `0 / ${now.length}` : '';
-  await runPool(now, controller.signal, () => { $('#status').textContent = `${++done} / ${now.length}`; });
+  await saveCurrent(currentRun);
+  await runPool(now,controller.signal,()=>{$('#status').textContent=`${++done} / ${now.length}`;saveCurrent(currentRun).catch(e=>{$('#status').textContent='途中保存に失敗: '+e.message;});});
   items.forEach(it => { if (it._skipNote) { (it.notes = it.notes || []).push(it._skipNote); delete it._skipNote; paintResult(it); } });
   $('#runBtn').disabled = false; $('#stopBtn').disabled = true;
   await saveCurrent();
@@ -1008,23 +1002,10 @@ function anonymize(t, a) {
 const letter = i => String.fromCharCode(65 + i);
 function shuffle(n) { const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-async function askStream(req, signal, onEv) {
-  const r = await fetch(API + '/api/ask', {method: 'POST', signal, credentials: 'same-origin',
-    headers: {'Content-Type': 'application/json'}, body: JSON.stringify(req)});
-  if (!r.ok) { let m = `HTTP ${r.status}`; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
-  const reader = r.body.getReader(), dec = new TextDecoder();
-  let buf = '';
-  for (;;) {
-    const {value, done} = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, {stream: true});
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const ln = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-      if (!ln) continue;
-      try { onEv(JSON.parse(ln)); } catch {}
-    }
-  }
+async function askStream(req,signal,onEv){
+ const r=await fetch(API+'/api/ask',{method:'POST',signal,credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(req)});if(!r.ok){let msg=`HTTP ${r.status}`;try{msg=(await r.json()).detail||msg;}catch{}throw Error(msg);}
+ const rd=r.body.getReader(),dec=new TextDecoder();let buf='',complete=false;const eat=line=>{if(!line.trim())return;const ev=JSON.parse(line);if(ev.done)complete=true;onEv(ev);};
+ try{for(;;){const{value,done}=await rd.read();if(done){buf+=dec.decode();break;}buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){eat(buf.slice(0,i));buf=buf.slice(i+1);}}if(buf.trim())eat(buf);if(!complete)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}finally{try{rd.releaseLock();}catch{}}
 }
 
 function judgePrompt(prompt, answers, cfg) {
@@ -1059,10 +1040,10 @@ function parseJudge(text) {
   const cands = blocks.reverse();
   const a = text.indexOf('{'), b = text.lastIndexOf('}');
   if (a >= 0 && b > a) cands.push(text.slice(a, b + 1));
-  for (const c of cands) { try { const j = JSON.parse(c.trim()); if (j && j.answers) return j; } catch {} }
+  for (const c of cands) { try { const j = JSON.parse(c.trim()); if(j&&j.answers&&typeof j.answers==='object'&&!Array.isArray(j.answers)&&(j.ranking==null||(Array.isArray(j.ranking)&&j.ranking.every(x=>typeof x==='string'&&/^[A-Z]$/.test(x))))&&Object.entries(j.answers).every(([k,v])=>/^[A-Z]$/.test(k)&&v&&typeof v==='object'&&!Array.isArray(v)))return j; } catch {} }
   return null;
 }
-const sc = v => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : null; };
+const sc=v=>{if(v==null||v===''||typeof v==='boolean')return null;const n=Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : null; };
 
 function judgeEligible() { return currentRun ? currentRun.items.filter(it => lastDone(it)) : []; }
 
@@ -1135,7 +1116,8 @@ function markJPreset() {
   const btn = $('#jRun'); if (btn) btn.textContent = jcfg.judges.length ? `評価する（審査員${jcfg.judges.length}人）` : '評価する';
 }
 
-async function runJudge() {
+async function runJudge(...args){return exclusiveOperation(runJudgeImpl,args);}
+async function runJudgeImpl() {
   const elig = judgeEligible();
   if (!jcfg.judges.length) { $('#jStatus').textContent = '審査員にするモデルを1つ以上選んでください'; return; }
   const run = currentRun;
@@ -1155,7 +1137,7 @@ async function runJudge() {
         const r = await api('/api/batch', {method: 'POST', body: JSON.stringify({run_id: run.id, kind: 'judge', items: reqs.map(({j, ji}) => ({
           key: String(ji), provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), j.perm.map(i => answers[i]), J.cfg), search: J.cfg.search, options: {}}))})});
         const sent = new Set();
-        for (const job of r.jobs) for (const k of job.keys) { const j = J.judges[+k]; if (job.status === 'pending') { j.pending = true; j.batch = true; sent.add(j); } else j.error = job.note || 'バッチの送信に失敗しました'; }
+        for (const job of r.jobs) for (const k of job.keys) { const j = J.judges[+k]; if (job.status === 'pending') { j.pending=true;j.batch=true;j.batchId=job.id; sent.add(j); } else j.error = job.note || 'バッチの送信に失敗しました'; }
         nowJ = J.judges.filter(j => !sent.has(j) && !j.error);
       } catch (e) { nowJ = J.judges; J.judges.forEach(j => j.notes.push('バッチで送れなかったため、すぐに実行しました')); }
       paintJudge(J);
@@ -1189,7 +1171,7 @@ async function runJudge() {
   const cost = J.judges.reduce((n, j) => n + (costOf(j.model, j.usage, J.at) || 0), 0);
   const pendJ = J.judges.filter(j => j.pending).length;
   $('#jStatus').textContent = pendJ ? `${pendJ}人の審査員をバッチで送信しました（約半額・結果は最大24時間後に自動で反映）` : `評価が終わりました（審査の費用 約$${cost.toFixed(3)}・約${Math.round(cost * 150)}円）`;
-  if (run.id) api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})}).then(() => $('#jStatus').textContent += ' ・ 履歴に保存しました').catch(() => {});
+  if(run.id){await api(`/api/runs/${run.id}/judge`,{method:'PUT',body:JSON.stringify({judge:J})});$('#jStatus').textContent+=' ・ 履歴に保存しました';}
   if (pendJ) watchBatches(run);
 }
 // 審査員の出力（JSON）を読み取り、伏せ字を元の回答に戻す
@@ -1197,7 +1179,7 @@ function finishJudge(J, j) {
   const answers = J.answers;
   {
     const parsed = j.text ? parseJudge(j.text) : null;
-    if (parsed) {
+    if(parsed&&Object.keys(parsed.answers).every(L=>L.charCodeAt(0)-65<j.perm.length)){
       // 伏せ字（A,B…）を元の回答番号に戻す
       j.scores = {};
       j.perm.forEach((ai, pos) => { const s = parsed.answers[letter(pos)]; if (s) j.scores[ai] = s; });
@@ -1358,12 +1340,12 @@ async function loadRuns() {
         <span class="muted">${esc(r.genre || '')}・${r.count}件${r.turns > 1 ? `・${r.turns}往復` : ''}</span>
         <button class="link del" data-testid="button-delete-run-${r.id}">削除</button>`;
       li.querySelector('.open').onclick = () => openRun(r.id);
-      li.querySelector('.del').onclick = async () => { await api('/api/runs/' + r.id, {method: 'DELETE'}); li.remove(); };
+      li.querySelector('.del').onclick=async()=>{try{await api('/api/runs/'+r.id,{method:'DELETE'});li.remove();}catch(e){$('#status').textContent=e.message;}};
       ul.appendChild(li);
     });
   } catch (e) { ul.innerHTML = `<li class="err">${esc(e.message)}</li>`; }
 }
-async function openRun(id) {
+async function openRun(id){if(operationBusy){$('#status').textContent='処理中のため履歴は切り替えられません。終了か停止を待ってください。';return;}
   const r = await api('/api/runs/' + id);
   $('#prompt').value = r.prompt;
   const ex = r.extra || {};
@@ -1453,7 +1435,8 @@ function debatePrompt(others) {
     '3. 反論されそうな点には、根拠を示して反論・補強する',
     `最後に「${REVISED}」という見出しを付けて、討論を踏まえた最終的な回答を全文で書いてください。`].join('\n');
 }
-async function sendFollow(kind) {
+async function sendFollow(...args){return exclusiveOperation(sendFollowImpl,args);}
+async function sendFollowImpl(kind) {
   const run = currentRun, base = answered();
   if (!run || !base.length || run.busy) return;
   let text = '';
@@ -1525,7 +1508,8 @@ function renderAnalysis() {
   $('#aHl').onchange = e => highlight(e.target.checked);
   if (currentRun.analysis) paintAnalysis(currentRun.analysis);
 }
-async function runAnalysis() {
+async function runAnalysis(...args){return exclusiveOperation(runAnalysisImpl,args);}
+async function runAnalysisImpl() {
   const run = currentRun, list = answered(), who = splitKey($('#aModel').value);
   if (!who) return;
   const A = {provider: who.provider, model: who.model, at: Date.now(), map: list.map(it => run.items.indexOf(it)), text: ''};
@@ -1550,7 +1534,7 @@ async function runAnalysis() {
   $('#aStatus').textContent = A.data ? `分析しました（${modelName(A.provider, A.model)}${c != null ? `・約${yen(c)}` : ''}）` : '';
   $('#aHlWrap').hidden = !A.data;
   paintAnalysis(A);
-  if (A.data) saveExtra({analysis: A});
+  if(A.data)await saveExtra({analysis:A},run);
 }
 const NONE_RE = /^(言及なし|なし|—|-|n\/a|不明)?$/i;
 const normV = v => String(v || '').replace(/[\s、。・,.「」『』（）()]/g, '').toLowerCase();
@@ -1671,7 +1655,8 @@ function synthPrompt(run, list) {
   }
   return lines.join('\n');
 }
-async function runSynth() {
+async function runSynth(...args){return exclusiveOperation(runSynthImpl,args);}
+async function runSynthImpl() {
   const run = currentRun, list = answered(), who = splitKey($('#sModel').value);
   if (!who) return;
   const S = {provider: who.provider, model: who.model, at: Date.now(), text: '', thoughts: '', sources: [], notes: [], search: !!jcfg.synthSearch};
@@ -1697,7 +1682,7 @@ async function runSynth() {
   clearInterval(tick);
   $('#sRun').disabled = false; $('#sStatus').textContent = S.text ? '統合回答を作りました（履歴に保存しました）' : '';
   paintSynth(S);
-  if (S.text) saveExtra({synthesis: S});
+  if(S.text)await saveExtra({synthesis:S},run);
 }
 function paintSynth(S, live) {
   const out = $('#sOut'); if (!out) return;
@@ -1708,7 +1693,7 @@ function paintSynth(S, live) {
   out.innerHTML = `<article class="card synthcard" data-testid="card-synth"><header><b>統合回答</b><span class="muted">${esc(modelName(S.provider, S.model))}・${LABEL[S.provider] || ''}</span></header>
     <div class="body">${S.text ? md(S.text) : live ? '<span class="spin"></span> <span class="muted">まとめています…</span>' : ''}${live && S.text ? '<span class="spin"></span>' : ''}
     ${S.error ? `<p class="err">${esc(S.error)}</p>` : ''}${S.notes && S.notes.length ? `<p class="note">${S.notes.map(esc).join(' / ')}</p>` : ''}
-    ${S.sources && S.sources.length ? `<details class="srcs"><summary>参考にしたページ ${S.sources.length}件</summary><ol>${S.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('')}</ol></details>` : ''}</div>
+    ${S.sources && S.sources.length ? `<details class="srcs"><summary>参考にしたページ ${S.sources.length}件</summary><ol>${S.sources.map(s => `<li><a href="${esc(safeSourceUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('')}</ol></details>` : ''}</div>
     <footer><span class="muted meta">${meta.join(' ・ ')}</span></footer></article>`;
   out.querySelectorAll('.body a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
 }
@@ -1892,6 +1877,7 @@ async function reloadSettings() {
   renderAdv(); markAdvPreset(); renderModels(); renderHelpModels();
   if (currentRun && !$('#judge').hidden) renderAfter();
 }
+window.addEventListener('kurabe-storage',()=>{if(operationBusy){storageDirty=true;return;}reloadSettings().catch(()=>{});});
 window.addEventListener('kurabe-sync', async e => {
   const d = e.detail || {}; paintSync(d);
   const ch = d.changes; if (!ch) return;
@@ -2044,7 +2030,7 @@ $('#helpRun').onclick = async () => {
     out.innerHTML = (r.text ? md(r.text) : '<span class="spin"></span> <span class="muted">調べています…</span>') +
       (r.error ? `<p class="err">${esc(r.error)}</p>` : '') +
       (r.notes.length ? `<p class="note">${r.notes.map(esc).join(' / ')}</p>` : '') +
-      (r.sources.length ? `<details class="srcs"><summary>参考にしたページ ${r.sources.length}件</summary><ol>${r.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('')}</ol></details>` : '');
+      (r.sources.length ? `<details class="srcs"><summary>参考にしたページ ${r.sources.length}件</summary><ol>${r.sources.map(s => `<li><a href="${esc(safeSourceUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('')}</ol></details>` : '');
     out.querySelectorAll('a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
     out.querySelectorAll('table').forEach(t => { if (t.parentElement.classList.contains('tw')) return; const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t); });
   };

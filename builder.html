@@ -130,7 +130,7 @@
 
   <section class="panel">
     <h2>これまでに作ったアプリ</h2>
-    <p class="muted small">この端末の中だけに保存されます（新しい順に8件まで）。</p>
+    <p class="muted small">この端末に保存します。古いアプリを自動削除しません。容量不足では保存を止めてお知らせします。大切なアプリはHTMLでも保存してください。</p>
     <ul id="bList" class="runs" data-testid="list-builds"></ul>
   </section>
 </main>
@@ -149,7 +149,7 @@ function load(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); retur
 const PN = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
 const BASE = Object.assign({openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
   xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai'}, load('kurabe_bases', {}));
-const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg', OKEY = 'kurabe_x_bopt', VER = '2026-11-29b';
+const YEN = 150, BKEY = 'kurabe_x_builds', CKEY = 'kurabe_x_bcfg', OKEY = 'kurabe_x_bopt', VER = '2026-11-30-safety';
 const TIMEOUT = 600000, MAXOUT = 32000;   // 1回の呼び出しで待つ時間（10分）と、出力の長さの上限
 let KEYS = {}, MODELS = {}, preset = '', ac = null, spent = 0, cap = 300, unknownPrice = false, current = null, diag = [];
 let view = '', busy = false;   // view＝「表示する版」で選んだ版のコード（空なら最新）。busy＝作成中
@@ -384,8 +384,9 @@ document.addEventListener('visibilitychange', () => {
 // ---------- AIの呼び出し ----------
 function priceUsd(model, u) {
   const p = priceRec(model);
-  if (!p) return null;
-  const after = p.u && Date.now() > p.u && p.ai != null;
+  if(!p||(u.in==null&&u.out==null))return null;
+ const after=p.u&&Date.now()>p.u;
+ if(![after?p.ai:p.i,after?p.ao:p.o,u.in||0,u.out||0].every(x=>typeof x==='number'&&Number.isFinite(x)&&x>=0))return null;
   return ((u.in || 0) * (after ? p.ai : p.i) + (u.out || 0) * (after ? p.ao : p.o)) / 1e6;
 }
 // 「停止」を押したら、待っている途中でも抜ける
@@ -402,7 +403,7 @@ async function postOnce(url, headers, body) {
   const tm = setTimeout(() => { late = true; c.abort(); }, TIMEOUT);
   try {
     const r = await fetch(url, {method: 'POST', signal: c.signal, cache: 'no-store', headers: Object.assign({'Content-Type': 'application/json'}, headers), body: JSON.stringify(body)});
-    let j = null; try { j = await r.json(); } catch (e) { if (c.signal.aborted) throw e; }
+    let j=null;try{j=await r.json();}catch(e){if(c.signal.aborted)throw e;if(r.ok)throw Error('応答のJSONを読み取れませんでした。正常完了として扱いません。');}
     if (!r.ok) throw httpErr(j, r.status);
     return j || {};
   } catch (e) {
@@ -428,11 +429,11 @@ const post = (url, headers, body) => retry(() => postOnce(url, headers, body));
 async function capped(url, headers, body, set) {
   const b = JSON.parse(JSON.stringify(body)); set(b);
   try { return await post(url, headers, b); }
-  catch (e) { if (!e || (e.http !== 400 && e.http !== 422)) throw e; return await post(url, headers, body); }
+  catch (e) { if(!e||(e.http!==400&&e.http!==422)||!/max_output_tokens|max_completion_tokens|max_tokens|maxOutputTokens|output.*token/i.test(e.message||''))throw e;return await post(url,headers,body); }
 }
 // Claudeは、応答を少しずつ受け取る。長いコードを書く間に無通信が続いて、接続が切れるのを防ぐ
 async function claudeStream(h, body) {
-  const c = new AbortController(), stop = () => c.abort(); let late = false, text = ''; const u = {};
+  const c = new AbortController(), stop = () => c.abort(); let late=false,text='',stopped=false,reason='';const u={};
   if (ac.signal.aborted) c.abort(); else ac.signal.addEventListener('abort', stop);
   const tm = setTimeout(() => { late = true; c.abort(); }, TIMEOUT);
   try {
@@ -446,7 +447,8 @@ async function claudeStream(h, body) {
       if (!d) return;
       if (d.type === 'message_start' && d.message && d.message.usage) u.in = d.message.usage.input_tokens;
       else if (d.type === 'content_block_delta' && d.delta && d.delta.type === 'text_delta') text += d.delta.text || '';
-      else if (d.type === 'message_delta' && d.usage) u.out = d.usage.output_tokens;
+      else if(d.type==='message_delta'){if(d.usage)u.out=d.usage.output_tokens;reason=(d.delta||{}).stop_reason||reason;}
+      else if(d.type==='message_stop')stopped=true;
       else if (d.type === 'error') { const x = d.error || {}; const err = new Error(String(x.message || x.type || '応答の途中でエラーになりました')); err.http = x.type === 'overloaded_error' ? 529 : 500; throw err; }
     };
     for (;;) {
@@ -455,17 +457,18 @@ async function claudeStream(h, body) {
       buf += dec.decode(x.value, {stream: true});
       let i; while ((i = buf.indexOf('\n')) >= 0) { eat(buf.slice(0, i).trim()); buf = buf.slice(i + 1); }
     }
-    eat(buf.trim());
-    return {text, u};
+    eat((buf+dec.decode()).trim());
+    return {text,u,incomplete:!stopped?'完了通知の前に通信が終了しました':!['end_turn','stop_sequence'].includes(reason)?'生成が正常終了しませんでした（'+(reason||'終了理由不明')+'）':''};
   } catch (e) {
     if (late && !ac.signal.aborted) { const err = new Error('応答がありませんでした'); err.timeout = true; throw err; }
     throw e;
   } finally { clearTimeout(tm); ac.signal.removeEventListener('abort', stop); }
 }
 async function callAI(key, system, user) {
+  guard();
   const i = key.indexOf(':'), p = key.slice(0, i), model = key.slice(i + 1), k = KEYS[p];
   if (!k) throw new Error((PN[p] || p) + ' のAPIキーがありません');
-  let text = '', u = {};
+  let text='',u={},incomplete='';
   if (p === 'anthropic') {
     const h = {'x-api-key': k, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true'};
     const body = {model, max_tokens: MAXOUT, system, messages: [{role: 'user', content: user}]};
@@ -475,7 +478,7 @@ async function callAI(key, system, user) {
       catch (e) {
         if (!e || !e.nostream) throw e;
         const j = await post(BASE.anthropic + '/v1/messages', h, b);
-        return {text: (j.content || []).filter(c => c.type === 'text').map(c => c.text || '').join(''), u: {in: (j.usage || {}).input_tokens, out: (j.usage || {}).output_tokens}};
+        return {text:(j.content||[]).filter(c=>c.type==='text').map(c=>c.text||'').join(''),u:{in:(j.usage||{}).input_tokens,out:(j.usage||{}).output_tokens},incomplete:!['end_turn','stop_sequence'].includes(j.stop_reason)?'生成が正常終了しませんでした（'+(j.stop_reason||'終了理由不明')+'）':''};
       }
     };
     let res;
@@ -485,11 +488,11 @@ async function callAI(key, system, user) {
       if (!m) throw e;
       body.max_tokens = parseInt(m[1], 10); res = await send(body);
     }
-    text = res.text; u = res.u;
+    text=res.text;u=res.u;incomplete=res.incomplete;
   } else if (p === 'gemini') {
     const j = await capped(BASE.gemini + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {'x-goog-api-key': k},
       {contents: [{role: 'user', parts: [{text: user}]}], systemInstruction: {parts: [{text: system}]}}, b => { b.generationConfig = {maxOutputTokens: MAXOUT}; });
-    const c = (j.candidates || [])[0] || {};
+    const c=(j.candidates||[])[0]||{};if(c.finishReason!=='STOP')incomplete='生成が正常終了しませんでした（'+(c.finishReason||'終了理由不明')+'）';
     text = ((c.content || {}).parts || []).filter(x => !x.thought).map(x => x.text || '').join('');
     const m = j.usageMetadata || {};
     u = {in: m.promptTokenCount, out: (m.candidatesTokenCount || 0) + (m.thoughtsTokenCount || 0)};
@@ -498,13 +501,14 @@ async function callAI(key, system, user) {
     const chat = async () => {
       const j = await capped(BASE[p] + (p === 'deepseek' ? '/chat/completions' : '/v1/chat/completions'), h, {model, messages: [{role: 'system', content: system}, {role: 'user', content: user}]},
         b => { b[p === 'openai' ? 'max_completion_tokens' : 'max_tokens'] = MAXOUT; });
-      text = ((((j.choices || [])[0] || {}).message || {}).content) || '';
+      const choice=(j.choices||[])[0]||{};if(choice.finish_reason!=='stop')incomplete='生成が正常終了しませんでした（'+(choice.finish_reason||'終了理由不明')+'）';text=((choice.message||{}).content)||'';
       u = {in: (j.usage || {}).prompt_tokens, out: (j.usage || {}).completion_tokens};
     };
     if (p === 'mistral') await chat();
     else {
       try {
         const j = await capped(BASE[p] + (p === 'deepseek' ? '/responses' : '/v1/responses'), h, {model, input: user, instructions: system}, b => { b.max_output_tokens = MAXOUT; });
+        if(j.status!=='completed')incomplete='生成が正常終了しませんでした（'+((j.incomplete_details||{}).reason||j.status||'終了理由不明')+'）';
         for (const it of j.output || []) if (it.type === 'message') for (const c of it.content || []) if (c.type === 'output_text') text += c.text || '';
         u = {in: (j.usage || {}).input_tokens, out: (j.usage || {}).output_tokens};
       } catch (e) { if (e.name === 'AbortError' || !e.http || e.http === 401 || e.http === 429) throw e; await chat(); }
@@ -512,6 +516,7 @@ async function callAI(key, system, user) {
   }
   const usd = priceUsd(model, u);
   if (usd == null) unknownPrice = true; else spent += usd * YEN;
+  if(incomplete){const e=Error(incomplete+'。途中の出力を完成品には使いません。');e.incomplete=true;throw e;}
   if (!text.trim()) throw new Error(label(key) + ' から本文が返ってきませんでした');
   return text;
 }
@@ -519,7 +524,7 @@ async function callAI(key, system, user) {
 async function callSafe(key, system, user) {
   try { return await callAI(key, system, user); }
   catch (e) {
-    const fb = fbOn && !(e && e.name === 'AbortError') ? fallback(key) : '';
+    const fb = fbOn && !(e && (e.name==='AbortError'||e.incomplete)) ? fallback(key) : '';
     if (!fb) throw e;
     note(label(key) + ' がエラーになったため、' + label(fb) + ' に切り替えました（' + redact(explain(e)) + '）');
     guard();
@@ -568,16 +573,15 @@ const SYS_REVIEW = 'あなたはアプリの点検者です。仕様書、HTML�
 const SYS_PICK = 'あなたは審査役です。同じ仕様書から作られた2つのアプリ（A案・B案）のコードを読み、仕様書により合っていて、動かない箇所の少ないほうを選んでください。出力の最初の行は「A」か「B」の1文字だけにし、次の行に理由を1文で書きます。コードは書きません。';
 const SYS_ARB = 'あなたは調停役です。2人の点検者の意見が割れました。仕様書とコードを読み、挙げられた指摘のうち、本当に直さないと使えないものだけを選んでください。出力は1行に1件で、直す必要があるものは行の先頭に [必須] を、必要がないものは [不要] を付けます。[必須] が1件もないときは、最初の行に「必須なし」とだけ書きます。新しい指摘は足しません。直したコードは書きません。';
 const fence = h => '```html\n' + h + '\n```';
-function extract(t) {
-  const all = [...String(t).matchAll(/```(?:html)?\s*\n([\s\S]*?)```/gi)].map(m => m[1]).filter(x => /<[a-z!]/i.test(x));
-  if (all.length) return all.sort((a, b) => b.length - a.length)[0].trim();
-  const i = String(t).search(/<!doctype html|<html[\s>]/i);
-  return i >= 0 ? String(t).slice(i).replace(/```\s*$/, '').trim() : '';
+function extract(t){
+ const text=String(t),blocks=[...text.matchAll(/```(?:html)?\s*\n([\s\S]*?)```/gi)].map(m=>m[1].trim());const candidates=blocks.length?blocks:[text.slice(Math.max(0,text.search(/<!doctype html|<html[\s>]/i))).trim()];
+ return candidates.filter(h=>/<html(?:\s|>)/i.test(h)&&/<\/html>\s*$/i.test(h)&&/<body(?:\s|>)/i.test(h)&&/<\/body>/i.test(h)).sort((a,b)=>b.length-a.length)[0]||'';
 }
-// 行の先頭の [必須] [推奨] などの印で、指摘を取り出す
-const tagged = (t, tag) => String(t).split('\n').map(x => x.trim()).filter(x => x.replace(/^[-・*\s]+/, '').indexOf('[' + tag + ']') === 0).map(x => x.replace(/^[-・*\s]*\[[^\]]+\]\s*/, '')).filter(Boolean).slice(0, 12);
-const musts = t => /^\s*必須なし/.test(t) ? [] : tagged(t, '必須');
-const checks = t => String(t).split('\n').map(x => /^[-・*\s]*\[(合格|不合格)\]\s*(.+)/.exec(x.trim())).filter(Boolean).map(m => ({ok: m[1] === '合格', t: m[2]})).slice(0, 12);
+function reviewLines(t){return String(t).split(/\r?\n/).map(x=>x.trim().replace(/\*\*|__/g,'').replace(/^[\s>*・\-]*(?:\d+[.．)）]\s*)?/,'').replace(/[［【]/g,'[').replace(/[］】]/g,']'));}
+const tagged=(t,tag)=>reviewLines(t).map(x=>new RegExp('^\\['+tag+'\\]\\s*(.+)$').exec(x)).filter(Boolean).map(m=>m[1]).slice(0,12);
+function musts(t){const xs=tagged(t,'必須'),no=reviewLines(t).some(x=>/^必須なし[。．.!！\s]*$/.test(x));if(xs.length&&no)throw Error('点検結果に矛盾があります。完成とは判定しません。');if(!xs.length&&!no)throw Error('点検結果の形式を読み取れませんでした。完成とは判定しません。');return xs;}
+const checks=t=>reviewLines(t).map(x=>/^\[(合格|不合格)\]\s*(.+)/.exec(x)).filter(Boolean).map(m=>({ok:m[1]==='合格',t:m[2]})).slice(0,12);
+function pickChoice(t){const line=String(t).trim().split(/\r?\n/)[0].trim();if(!/^[AB]$/.test(line))throw Error('2案の比較結果を読み取れませんでした。先頭行にAかBを明示してください。');return line==='B';}
 
 // ---------- エラーの説明と、キーの伏せ字 ----------
 function explain(e) {
@@ -664,7 +668,7 @@ function checkpoint(st) {
   current.status = '作成の途中で止まりました'; current.issues = st.issues; current.recs = st.recs; current.checks = st.checks;
   current.unchecked = !!current.html; current.cost = base0 + spent; current.unknown = unk0 || unknownPrice;
   current.log = (current.log || []).slice(-30);
-  saveBuild(current); renderList();
+  if(!saveBuild(current)){const e=Error('保存に失敗したため、新しいAPI呼び出しを止めました');e.stop='storage';throw e;}renderList();
 }
 // 2案を作って選ぶ。別の会社の同じ格のモデルにも作らせ、エラーのないほう、または設計のAIが選んだほうを返す
 async function second(cfg, a) {
@@ -680,7 +684,7 @@ async function second(cfg, a) {
   else {
     guard();
     const t = await step('2案の比較', label(cfg.design), () => callSafe(cfg.design, SYS_PICK, '仕様書：\n' + current.spec + '\n\nA案：\n' + fence(a) + '\n\nB案：\n' + fence(b)));
-    pickB = /^[\s「『\[（(]*B/.test(t);
+    pickB=pickChoice(t);
   }
   addVer(pickB ? 'A案（選ばれなかった案）' : 'B案（選ばれなかった案）', pickB ? a : b);
   note((pickB ? 'B案（' + label(mk) + '）' : 'A案（' + label(cfg.maker) + '）') + 'を選びました。');
@@ -698,7 +702,7 @@ async function loop(cfg, st, name) {
       guard();
       const t = await step('点検', label(rv), () => callSafe(rv, SYS_REVIEW, '仕様書：\n' + current.spec + '\n\nコード：\n' + fence(st.html) + '\n\n実行時のエラーの記録：\n' + (errs.length ? errs.join('\n') : 'なし')));
       const ms = musts(t); per.push(ms); ms.forEach(m => must.push(m)); tagged(t, '推奨').forEach(m => recs.push(m));
-      if (!chk.length) chk = checks(t);
+      chk=chk.concat(checks(t));
     }
     // 意見の調整：点検が2つで、片方だけが「必須」を挙げたとき、設計のAIが本当に必須かを判断する
     if (cfg.o.arb && per.length === 2 && !per[0].length !== !per[1].length) {
@@ -706,7 +710,7 @@ async function loop(cfg, st, name) {
       const t = await step('意見の調整', label(cfg.design), () => callSafe(cfg.design, SYS_ARB, '仕様書：\n' + current.spec + '\n\nコード：\n' + fence(st.html) + '\n\n意見が割れた指摘：\n' + must.map(x => '- ' + x).join('\n')));
       must = musts(t);
     }
-    st.issues = errs.map(e => '実行時のエラー: ' + e).concat(must); st.recs = [...new Set(recs)].slice(0, 12); st.checks = chk; st.checked = true;
+    st.issues=errs.map(e=>'実行時のエラー: '+e).concat(must,chk.filter(c=>!c.ok).map(c=>'合格条件を満たしていません: '+c.t)); st.recs = [...new Set(recs)].slice(0, 12); st.checks = chk; st.checked = true;
     if (!st.issues.length) return '完成しました';
     if (round >= cfg.rounds) return '修正の回数の上限に達したため、ここで止めました';
     const sig = JSON.stringify(st.issues);
@@ -723,7 +727,7 @@ function finish(st, status) {
   busy = false; letSleep();
   $('#bStart').disabled = false; $('#bMoreGo').disabled = false; $('#bRecheck').disabled = false; $('#bStop').disabled = true; $('#bStatus').textContent = status;
   $('#bPause').textContent = ''; show($('#bPause'), false);
-  saveBuild(current); showResult(current); renderList();
+  const saved=saveBuild(current);showResult(current);renderList();if(!saved&&current.html)$('#bOutMsg').textContent='この版はまだ保存できていません。HTMLを保存して退避してください。';
 }
 async function run(cfg) {
   current = {id: Date.now(), at: Date.now(), prompt: cfg.prompt, models: cfg, spec: '', html: '', issues: [], recs: [], checks: [], status: '', cost: 0, log: [], vers: [], more: []};
@@ -823,10 +827,8 @@ function showResult(b) {
   $('#bFrame').srcdoc = wrap(b.html, 'view');
 }
 function builds() { const v = load(BKEY, []); return Array.isArray(v) ? v : []; }
-function saveBuild(b) {
-  let list = [b].concat(builds().filter(x => x.id !== b.id)).slice(0, 8);
-  while (list.length) { try { localStorage.setItem(BKEY, JSON.stringify(list)); return; } catch (e) { list = list.slice(0, -1); } }
-}
+function storageWarning(message){let out=document.getElementById('bStorageWarning');if(!out){out=el('p',{id:'bStorageWarning',role:'alert',class:'err',testid:'status-build-storage'});$('#bStatus').parentNode.after(out);}out.textContent=message;}
+function saveBuild(b){try{const raw=localStorage.getItem(BKEY),old=raw===null?[]:JSON.parse(raw);if(!Array.isArray(old))throw Error('保存形式が不正です');const entry=JSON.parse(JSON.stringify(b));entry.log=(entry.log||[]).slice(-30).map(x=>({...x,text:String(x.text||'').slice(0,2000)}));localStorage.setItem(BKEY,JSON.stringify([entry,...old.filter(x=>x.id!==b.id)]));storageWarning('');return true;}catch(e){storageWarning('保存できませんでした。既存のアプリは削除していません。画面を閉じずにHTMLファイルを保存、またはコードをコピーして退避してください。');return false;}}
 function renderList() {
   const ul = $('#bList'), list = builds(); ul.textContent = '';
   if (!list.length) { ul.append(el('li', {class: 'muted'}, 'まだありません')); return; }
@@ -922,6 +924,7 @@ $('#bDiag').onclick = async () => {
 
 // ---------- 開始の確認 ----------
 $('#bStart').onclick = () => {
+ if(busy)return;
   const box = $('#bConfirm'), prompt = $('#bPrompt').value.trim();
   if (!prompt) { $('#bStatus').textContent = '作りたいアプリの説明を入力してください。'; return; }
   const cfg = readCfg(prompt), mk2 = cfg.o.two ? fallback(cfg.maker) : '';
@@ -937,7 +940,7 @@ $('#bStart').onclick = () => {
   if (noPrice.length) box.append(el('div', {class: 'err'}, '単価が分からないモデルがあります（' + noPrice.map(label).join('、') + '）。この分は費用の上限が働きません。リサーチの画面で「設定」を一度開くと、単価を読み取ります。'));
   if (sameCo.length) box.append(el('div', {class: 'muted'}, '点検するAIが作成と同じ会社です。別の会社にすると、見落としに気づきやすくなります。'));
   const row = el('div', {class: 'row'}), ok = el('button', {class: 'primary', testid: 'button-build-ok'}, '作り始める'), no = el('button', {testid: 'button-build-cancel'}, 'やめる');
-  ok.onclick = () => { show(box, false); run(cfg); }; no.onclick = () => show(box, false);
+  ok.onclick=()=>{if(busy)return;ok.disabled=true;show(box,false);run(cfg);}; no.onclick = () => show(box, false);
   row.append(ok, no); box.append(row); show(box, true);
 };
 $('#bStop').onclick = () => { if (ac) ac.abort(); };

@@ -67,28 +67,60 @@ function ready() {
   })());
 }
 function kvGet(k, d) { return KV[k] === undefined ? d : clone(KV[k]); }
-async function kvSet(k, v) { KV[k] = clone(v); await IDB.put('kv', KV[k], k); }
+async function kvSet(k,v){const next=clone(v);await IDB.put('kv',next,k);KV[k]=next;if(stateBus&&['keys','selected','options','judge','models_at'].includes(k))stateBus.postMessage(k);}
+
+function validateKeys(k){if(!isObj(k)||Object.entries(k).some(([p,v])=>!PROVIDERS.includes(p)||typeof v!=='string'))throw Error('APIキーの形式が不正です');}
+function validateSetting(f,v){
+ if(f==='selected'&&(!Array.isArray(v)||v.some(k=>typeof k!=='string'||!PROVIDERS.includes(k.split(':')[0]))))throw Error('モデル選択の形式が不正です');
+ if(f==='options'&&(!isObj(v)||Object.keys(v).some(k=>!['common',...PROVIDERS].includes(k)||!isObj(v[k])||Object.values(v[k]).some(x=>x!=null&&!['string','number','boolean'].includes(typeof x)))))throw Error('詳細設定の形式が不正です');
+ if(f==='judge'&&(!isObj(v)||(v.judges!==undefined&&(!Array.isArray(v.judges)||v.judges.some(k=>typeof k!=='string'||!PROVIDERS.includes(k.split(':')[0]))))))throw Error('審査員設定の形式が不正です');
+}
+function validateRecord(r,batch=false){
+ if(!isObj(r)||!Number.isSafeInteger(r.id)||r.id<=0)throw Error('履歴IDが不正です');if(r.deleted)return;
+ if(batch){if(!PROVIDERS.includes(r.provider)||!Array.isArray(r.items))throw Error('バッチ履歴が不正です');}
+ else if(typeof r.prompt!=='string'||!Array.isArray(r.results))throw Error('質問履歴が不正です');
+ const visit=(x,d=0)=>{if(!x||typeof x!=='object')return;if(d>40)throw Error('保存データの階層が深すぎます');for(const[k,v]of Object.entries(x)){
+ if(['__proto__','prototype','constructor'].includes(k))throw Error('許可されない項目です');
+ if(k==='provider'&&!PROVIDERS.includes(v))throw Error('未対応の会社名です');
+ if(['model','text','prompt','thoughts'].includes(k)&&v!=null&&typeof v!=='string')throw Error('文字列の形式が不正です');
+ if(['at','_t','seconds','elapsed','rep','searches','in','out','disc'].includes(k)&&v!=null&&(typeof v!=='number'||!Number.isFinite(v)||v<0))throw Error('数値の形式が不正です');
+ if(['follow','notes','sources','items','judges'].includes(k)&&!Array.isArray(v))throw Error('一覧の形式が不正です');visit(v,d+1);
+ }};visit(r);
+}
+async function reloadDiskCache(){
+ const ks=await IDB.keys('kv'),entries=await Promise.all(ks.map(async k=>[k,await IDB.get('kv',k)]));
+ const runs=await IDB.all('runs'),jobs=await IDB.all('batches');for(const k of Object.keys(KV))delete KV[k];for(const[k,v]of entries)KV[k]=v;
+ RUNS.clear();for(const r of runs)RUNS.set(r.id,r);BATCHES.clear();for(const job of jobs)BATCHES.set(job.id,job);
+}
+let stateQueue=Promise.resolve();
+function stateOperation(fn){const task=async()=>{await ready();await reloadDiskCache();return fn();};if(navigator.locks)return navigator.locks.request('ai-kurabe-state-v1',task);const next=stateQueue.then(task,task);stateQueue=next.catch(()=>{});return next;}
+
 // 同期の対象になる設定は、変更した時刻も残す
 const SYNC_FIELDS = ['selected', 'options', 'judge'];
 async function kvSetSynced(k, v) {
+ validateSetting(k,v);
   if (JSON.stringify(KV[k]) === JSON.stringify(v)) return;   // 変わっていなければ時刻も更新しない
   await kvSet(k, v);
   const st = kvGet('stamps', {}); st[k] = Date.now(); await kvSet('stamps', st);
   Sync.soon();
 }
 async function putRun(r, local = true) {
+ validateRecord(r);
   if (local) r._t = Date.now();
-  RUNS.set(r.id, r); await IDB.put('runs', r);
+  const next=clone(r);await IDB.put('runs',next);RUNS.set(next.id,next);
   if (local) Sync.soon();
 }
 async function putBatch(b, local = true) {
+ validateRecord(b,true);
   if (local) b._t = Date.now();
-  BATCHES.set(b.id, b); await IDB.put('batches', b);
+  const next=clone(b);await IDB.put('batches',next);BATCHES.set(next.id,next);
   if (local) Sync.soon();
 }
 const liveRuns = () => [...RUNS.values()].filter(r => !r.deleted);
-const liveBatches = () => [...BATCHES.values()].filter(b => !b.deleted);
-const keys = () => kvGet('keys', {});
+const liveBatches=()=>[...BATCHES.values()].filter(b=>!b.deleted).map(clone);
+const stateBus=typeof BroadcastChannel==='function'?new BroadcastChannel('ai-kurabe-state'):null;
+if(stateBus)stateBus.onmessage=()=>window.dispatchEvent(new CustomEvent('kurabe-storage'));
+const keys=()=>kvGet('keys',{});
 const mask = k => k ? '…' + k.slice(-4) : '';
 
 // ---------- 小さな道具 ----------
@@ -197,25 +229,12 @@ async function errParam(r) {
   const e = isObj(j) ? j.error : null;
   return isObj(e) ? ' ' + String(e.param || '') : '';
 }
-async function* sse(r) {
-  const rd = r.body.getReader(), dec = new TextDecoder();
-  let buf = '';
-  try {
-    for (;;) {
-      const {value, done} = await rd.read();
-      if (done) break;
-      buf += dec.decode(value, {stream: true});
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        let ln = buf.slice(0, i); buf = buf.slice(i + 1);
-        if (ln.endsWith('\r')) ln = ln.slice(0, -1);
-        if (!ln.startsWith('data:')) continue;
-        const d = ln.slice(5).trim();
-        if (!d || d === '[DONE]') continue;
-        try { yield JSON.parse(d); } catch {}
-      }
-    }
-  } finally { try { rd.releaseLock(); } catch {} }
+async function* sse(r){
+ if(!r.body)throw Error('応答本文がありません');const rd=r.body.getReader(),dec=new TextDecoder();let buf='',finished=false;
+ const parse=line=>{if(!line.startsWith('data:'))return null;const data=line.slice(5).trim();if(!data)return null;if(data==='[DONE]'){finished=true;return null;}const ev=JSON.parse(data);
+ if(['response.incomplete','response.failed'].includes(ev.type)||(ev.choices||[]).some(x=>['length','content_filter'].includes(x.finish_reason))||(ev.candidates||[]).some(x=>x.finishReason&&x.finishReason!=='STOP')||(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens'))throw Error('生成が正常終了しませんでした。途中の回答です。');
+ if(['message_stop','error','response.completed','conversation.response.done','conversation.response.error'].includes(ev.type)||(ev.candidates||[]).some(x=>x.finishReason)||(ev.choices||[]).some(x=>x.finish_reason))finished=true;return ev;};
+ try{for(;;){const{value,done}=await rd.read();if(done){buf+=dec.decode();break;}buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){const ev=parse(buf.slice(0,i).replace(/\r$/,''));buf=buf.slice(i+1);if(ev)yield ev;}}if(buf.trim()){const ev=parse(buf.trim());if(ev)yield ev;}if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}finally{try{rd.releaseLock();}catch{}}
 }
 
 // 通信の窓口（バッチではリクエストを組み立てるだけにするため、差し替えられるようにしておく）
@@ -1263,7 +1282,7 @@ function pollBatches(force) {
   })().finally(() => { polling = null; });
 }
 // 画面を開いている間は1分ごとに確かめる
-setInterval(() => { if (!document.hidden && liveBatches().some(b => b.status === 'pending')) pollBatches(true).catch(() => {}); }, 60000);
+setInterval(() => { if (!document.hidden && liveBatches().some(b => b.status === 'pending')) stateOperation(()=>pollBatches(true)).catch(() => {}); }, 60000);
 const bout = (b, full = true) => {
   const o = {id: b.id, run_id: b.run_id, kind: b.kind, provider: b.provider, model: b.model, status: b.status, note: b.note, created: b.created, updated: b.updated, applied: b.applied, keys: (b.items || []).map(x => x.key)};
   if (full) o.results = b.results || {};
@@ -1283,20 +1302,16 @@ async function listBatches(q) {
   return {batches: out};
 }
 async function cancelBatch(id) {
-  const b = BATCHES.get(id);
+  const b=BATCHES.has(id)?clone(BATCHES.get(id)):null;
   if (!b) throw httpErr(404, 'not found');
-  const key = keys()[b.provider];
+  const key=keys()[b.provider];if(b.status==='pending'&&(!key||!b.remote))throw httpErr(409,'取り消しに必要なキーまたは実行IDがありません');
   if (b.status === 'pending' && key && b.remote) {
     const url = {openai: `${BASE.openai}/v1/batches/${b.remote}/cancel`, anthropic: `${BASE.anthropic}/v1/messages/batches/${b.remote}/cancel`,
       gemini: `${BASE.gemini}/v1beta/${b.remote}:cancel`, mistral: `${BASE.mistral}/v1/batch/jobs/${b.remote}/cancel`}[b.provider];
     const h = {openai: {Authorization: `Bearer ${key}`}, anthropic: ANTH_H(key), gemini: {'x-goog-api-key': key}, mistral: {Authorization: `Bearer ${key}`}}[b.provider];
-    try { await realFetch(url, {method: 'POST', headers: h}); } catch {}
+    let response;try{response=await realFetch(url,{method:'POST',headers:h});}catch{throw httpErr(502,'取り消しを確認できません。処理と課金が続いている可能性があります。');}if(!response.ok)throw httpErr(502,'API側の取り消しに失敗しました。管理画面でも確認してください。');
   }
-  const results = b.results || {};
-  for (const x of b.items || []) if (!(x.key in results)) results[x.key] = {error: 'バッチを取り消しました'};
-  Object.assign(b, {status: 'error', results, note: '取り消しました', updated: now()});
-  await putBatch(b);
-  return {ok: true};
+  if(b.status!=='pending')return {ok:true};b.cancelRequested=true;b.note='取り消し要求を受け付けました。API側の終了確認までは処理中です。既に使った分は課金される場合があります。';b.updated=now();await putBatch(b);return {ok:true,pending:true};
 }
 
 // ---------- 質問のジャンル ----------
@@ -1333,14 +1348,14 @@ function listRuns() {
   }));
 }
 function getRun(id) {
-  const r = RUNS.get(id);
+  const r=RUNS.has(id)?clone(RUNS.get(id)):null;
   if (!r || r.deleted) throw httpErr(404, 'not found');
   const ex = {...(r.extra || {})};
   if (!('genre' in ex)) ex.genre = classify(r.prompt);
   return {id: r.id, prompt: r.prompt, at: r.at, results: r.results || [], judge: r.judge || null, extra: ex};
 }
 async function saveRunData(id, body) {
-  const r = RUNS.get(id);
+  const r=RUNS.has(id)?clone(RUNS.get(id)):null;
   if (!r || r.deleted) throw httpErr(404, 'not found');
   if (body.results != null) r.results = body.results;
   if (body.extra != null) {
@@ -1352,13 +1367,14 @@ async function saveRunData(id, body) {
   return {ok: true};
 }
 async function saveJudge(id, body) {
-  const r = RUNS.get(id);
+  const r=RUNS.has(id)?clone(RUNS.get(id)):null;
   if (r && !r.deleted) { r.judge = body.judge; await putRun(r); }
   return {ok: true};
 }
-async function deleteRun(id) {
-  await putRun({id, deleted: true});
-  for (const b of liveBatches().filter(b => b.run_id === id)) await putBatch({id: b.id, deleted: true});
+async function deleteRun(id){
+ const jobs=liveBatches().filter(b=>b.run_id===id);for(const job of jobs)if(job.status==='pending'&&!job.cancelRequested)await cancelBatch(job.id);
+ if(jobs.some(job=>job.status==='pending'))throw httpErr(409,'取り消し要求中です。API側の終了確認後に履歴を削除してください。');
+ await putRun({id,deleted:true});for(const job of jobs)await putBatch({id:job.id,deleted:true});
   return {deleted: id};
 }
 
@@ -1383,7 +1399,7 @@ function statsCore(days = 0, mode = 'all', genre = '') {
     const used = new Set(), info = [];
     for (const a of answers) {
       let hit = null;
-      for (let i = 0; i < results.length; i++) if (!used.has(i) && results[i].provider === a.provider && results[i].model === a.model) { hit = i; break; }
+      for (let i = 0; i < results.length; i++) if (!used.has(i) && results[i].provider===a.provider&&results[i].model===a.model&&(results[i].rep||0)===(a.rep||0)) { hit = i; break; }
       if (hit != null) used.add(hit);
       info.push(hit != null ? results[hit] : {});
     }
@@ -1396,7 +1412,7 @@ function statsCore(days = 0, mode = 'all', genre = '') {
       const use = others.length ? others : all;
       return {use, others: others.length > 0, all, overall: mean(use.map(([, x]) => score(x.overall)))};
     });
-    const ranked = agg.map((g, i) => i).filter(i => agg[i].overall != null).sort((x, y) => agg[y].overall - agg[x].overall);
+    const ranked = agg.map((g, i) => i).filter(i=>keep(info[i])&&agg[i].overall!=null).sort((x, y) => agg[y].overall - agg[x].overall);
     const rank = {};
     ranked.forEach((i, pos) => {
       const prev = pos ? ranked[pos - 1] : null;
@@ -1512,7 +1528,7 @@ const Sync = (() => {
     const s = {}; for (const f of SYNC_FIELDS) if (KV[f] !== undefined) s[f] = {v: kvGet(f), t: st[f] || 1};
     files['settings.json'] = s;
     const c = cfg();
-    if (c.pass && Object.keys(keys()).length) {
+    if(c.pass&&(Object.keys(keys()).length||st.keys)){
       const prev = kvGet('keys_enc', null);
       const t = st.keys || 1;
       if (prev && prev.t === t && prev.passHash === await passHash(c.pass)) files['keys.json'] = prev.file;
@@ -1528,7 +1544,7 @@ const Sync = (() => {
   async function mergeRemote(path, data, flags) {
     if (path.startsWith('runs/') || path.startsWith('batches/')) {
       const isRun = path.startsWith('runs/');
-      const map = isRun ? RUNS : BATCHES;
+      validateRecord(data,!isRun);const map=isRun?RUNS:BATCHES;
       const cur = map.get(data.id);
       if (!cur || (data._t || 0) > (cur._t || 0)) {
         if (isRun) { await putRun(data, false); flags.runs.push(data.id); } else { await putBatch(data, false); flags.batches = true; }
@@ -1537,14 +1553,14 @@ const Sync = (() => {
       const st = kvGet('stamps', {});
       for (const f of SYNC_FIELDS) {
         const x = data[f];
-        if (x && (x.t || 0) > (st[f] || 0)) { await kvSet(f, x.v); st[f] = x.t; flags.settings = true; }
+        if (x && (x.t || 0) > (st[f] || 0)) { validateSetting(f,x.v);await kvSet(f, x.v); st[f] = x.t; flags.settings = true; }
       }
       await kvSet('stamps', st);
     } else if (path === 'keys.json') {
       const c = cfg(), st = kvGet('stamps', {});
-      if (!c.pass || (data.t || 0) <= (st.keys || 0)) return;
+      if(!c.pass){flags.keyFail=true;return;}
       try {
-        const k = await decryptKeys(data, c.pass);
+        const k=await decryptKeys(data,c.pass);validateKeys(k);if((data.t||0)<=(st.keys||0))return;
         await kvSet('keys', k); st.keys = data.t; await kvSet('stamps', st);
         await kvSet('keys_enc', {t: data.t, passHash: await passHash(c.pass), file: data});
         flags.keys = true;
@@ -1555,7 +1571,7 @@ const Sync = (() => {
     const flags = {runs: [], batches: false, settings: false, keys: false, keyFail: false};
     const c = cfg();
     let repo = kvGet('sync_repo', null);
-    if (!repo || repo.name !== c.repo) {
+    {
       const info = await gh('GET', '');
       repo = {name: c.repo, branch: info.default_branch || 'main', private: !!info.private};
       await kvSet('sync_repo', repo);
@@ -1575,14 +1591,12 @@ const Sync = (() => {
     for (const e of tree.tree || []) if (e.type === 'blob' && /^(runs\/|batches\/|settings\.json$|keys\.json$)/.test(e.path)) remote[e.path] = e.sha;
     const synced = kvGet('sync_shas', {});
     // 取り込み
-    const changed = Object.keys(remote).filter(p => remote[p] !== (synced[p] || {}).sha);
-    for (let i = 0; i < changed.length; i += 6) {
-      await Promise.all(changed.slice(i, i + 6).map(async p => {
+    const changed=Object.keys(remote).filter(p=>p==='keys.json'||remote[p] !== (synced[p]||{}).sha);
+    for(const p of changed){
         const blob = await gh('GET', `/git/blobs/${remote[p]}`);
-        let data; try { data = JSON.parse(b64dec(blob.content)); } catch { return; }
-        await mergeRemote(p, data, flags);
+        let data;try{data=JSON.parse(b64dec(blob.content));}catch{throw Error('同期データが不正です: '+p);}
+        await mergeRemote(p,data,flags);if(p==='keys.json'&&flags.keyFail)continue;
         synced[p] = {sha: remote[p], h: await hashOf(data)};
-      }));
     }
     await kvSet('sync_shas', synced);
     // 送り出し（内容が前回同期したときと違うものだけ）
@@ -1619,7 +1633,7 @@ const Sync = (() => {
       try {
         for (let i = 0; i < 4; i++) {
           again = false;
-          const f = await once();
+          const f=await stateOperation(once);
           flags = {...flags, ...f, runs: flags.runs.concat(f.runs || [])};
           if (!again) break;
         }
@@ -1633,7 +1647,7 @@ const Sync = (() => {
       return flags;
     })().finally(() => { running = null; });
   }
-  return {soon, run, on, cfg, status, emit};
+  return {soon,run,on,cfg,status,emit,idle:()=>running};
 })();
 // 画面に戻ったときと、開いている間は2分ごとに同期する
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { Sync.run().catch(() => {}); maybeRefreshModels(); } });
@@ -1649,12 +1663,17 @@ async function exportAll(withKeys) {
 }
 async function importAll(data) {
   await ready();
-  if (!data || data.app !== 'ai-kurabe') throw new Error('このアプリの書き出しファイルではありません');
-  let n = 0;
-  for (const r of data.runs || []) { const cur = RUNS.get(r.id); if (!cur || (r._t || 0) >= (cur._t || 0)) { r._t = Math.max(r._t || 0, Date.now()); await putRun(r, false); n++; } }
-  for (const b of data.batches || []) { if (!BATCHES.has(b.id)) { b._t = Date.now(); await putBatch(b, false); } }
-  for (const f of SYNC_FIELDS) if (data.settings && data.settings[f] !== undefined) await kvSetSynced(f, data.settings[f]);
-  if (data.keys && Object.keys(data.keys).length) { await kvSet('keys', {...keys(), ...data.keys}); const st = kvGet('stamps', {}); st.keys = Date.now(); await kvSet('stamps', st); }
+  if(!data||data.app!=='ai-kurabe'||(data.version!=null&&data.version!==1))throw Error('このアプリの書き出しファイルではありません');
+ if((data.runs!=null&&!Array.isArray(data.runs))||(data.batches!=null&&!Array.isArray(data.batches))||(data.settings!=null&&!isObj(data.settings)))throw Error('バックアップの形式が不正です');
+ for(const r of data.runs||[])validateRecord(r);for(const job of data.batches||[])validateRecord(job,true);
+ for(const f of SYNC_FIELDS)if(data.settings&&data.settings[f]!==undefined)validateSetting(f,data.settings[f]);if(data.keys)validateKeys(data.keys);
+ const runs=[],jobs=[],settings={},st=kvGet('stamps',{});
+ for(const source of data.runs||[]){const r=clone(source),cur=RUNS.get(r.id);if(!cur||(r._t||0)>=(cur._t||0)){r._t=Math.max(r._t||0,Date.now());runs.push(r);}}
+ for(const source of data.batches||[])if(!BATCHES.has(source.id)){const job=clone(source);job._t=Date.now();jobs.push(job);}
+ for(const f of SYNC_FIELDS)if(data.settings&&data.settings[f]!==undefined){settings[f]=clone(data.settings[f]);st[f]=Date.now();}
+ if(data.keys){settings.keys={...keys(),...data.keys};st.keys=Date.now();}settings.stamps=st;
+ await new Promise((resolve,reject)=>{const req=indexedDB.open('ai-kurabe',1);req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result,tx=db.transaction(['kv','runs','batches'],'readwrite');for(const r of runs)tx.objectStore('runs').put(r);for(const job of jobs)tx.objectStore('batches').put(job);for(const[k,v]of Object.entries(settings))tx.objectStore('kv').put(v,k);tx.oncomplete=()=>{db.close();resolve();};tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||Error('バックアップを保存できませんでした'));};};});
+ await reloadDiskCache();const n=runs.length;
   Sync.soon();
   return {runs: n};
 }
@@ -1714,7 +1733,7 @@ window.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input.url;
   if (!/^\/api\//.test(url)) return realFetch(input, init);
   try {
-    const out = await handle((init.method || 'GET').toUpperCase(), url, init.body, init.signal);
+    const out=await stateOperation(()=>handle((init.method||'GET').toUpperCase(),url,init.body,init.signal));
     return out instanceof Response ? out : jsonResp(out);
   } catch (e) {
     if (e && e.name === 'AbortError') throw e;
@@ -1728,7 +1747,7 @@ window.Kurabe = {
   sync: () => Sync.run(),
   syncStatus: () => ({...Sync.status, on: Sync.on(), repo: (Sync.cfg() || {}).repo || '', hasPass: !!(Sync.cfg() || {}).pass}),
   async setSync(c) {
-    await ready();
+    await ready();await Sync.idle();
     if (!c) { await kvSet('sync', null); await kvSet('sync_shas', {}); await kvSet('sync_repo', null); Sync.status.state = 'off'; Sync.emit(); return; }
     const cur = kvGet('sync', {}) || {};
     const next = {token: c.token || cur.token || '', repo: (c.repo || '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, ''), pass: c.pass != null && c.pass !== '' ? c.pass : (cur.pass || '')};
@@ -1740,7 +1759,7 @@ window.Kurabe = {
     await kvSet('sync', next);
     return Sync.run();
   },
-  exportAll, importAll,
+  exportAll:(...args)=>stateOperation(()=>exportAll(...args)),importAll:(...args)=>stateOperation(()=>importAll(...args)),
 };
 ready().then(() => { if (Sync.on()) Sync.run().catch(() => {}); });
 })();
