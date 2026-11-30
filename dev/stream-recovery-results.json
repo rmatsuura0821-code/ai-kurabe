@@ -1,7 +1,7 @@
 {
   "suite": "stream-recovery",
   "source": "backend.js",
-  "backend_sha256": "9b5dbfc1ecff215afdcd0ac9ca03e3a77f7b80ced82034dcea9b1d51c0f93e52",
+  "backend_sha256": "9a6c95605e251dfed6413094f018ad3feaec8e1ac9e45e1ea87832839480e032",
   "total": 9,
   "passed": 9,
   "failed": 0,
@@ -44,10 +44,9 @@
     }
   ],
   "tested_candidate_files_sha256": {
-    "index.html": "94d0093b78fa047b675d1797d8081c978c8957a7a015dc77b34b363307fba762",
+    "index.html": "890a835219b6556746dc86842aeb8dc6573ca0fba3bd9df91ea61f671764cc96",
     "app.js": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
-    "backend.js": "9b5dbfc1ecff215afdcd0ac9ca03e3a77f7b80ced82034dcea9b1d51c0f93e52",
+    "backend.js": "9a6c95605e251dfed6413094f018ad3feaec8e1ac9e45e1ea87832839480e032",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "88d3477209cd465dddb513a1001966cb661213ee"
+  }
 }

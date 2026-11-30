@@ -639,7 +639,7 @@ const GEMINI_FEWER = n => `【検索回数】Web検索は合計${n}回程度ま�
 
 async function* streamGemini(c, key, model, prompt, search = true, o = {}) {
   o = o || {};
-  const url = `${BASE.gemini}/v1beta/models/${model}:streamGenerateContent?alt=sse`;
+  const url = `${BASE.gemini}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
   const body = {contents: asMsgs(prompt).map(m => ({role: m.role === 'assistant' ? 'model' : 'user', parts: [{text: m.content}]}))};
   if (o.system) body.systemInstruction = {parts: [{text: o.system}]};
   const gc = {};
@@ -1048,7 +1048,7 @@ async function submitGroup(c, p, key, model, reqs) {
     return (await r.json()).id;
   }
   if (p === 'gemini') {
-    const r = await c.post(`${BASE.gemini}/v1beta/models/${model}:batchGenerateContent`, {headers: {'x-goog-api-key': key},
+    const r = await c.post(`${BASE.gemini}/v1beta/models/${encodeURIComponent(model)}:batchGenerateContent`, {headers: {'x-goog-api-key': key},
       json: {batch: {display_name: 'aimodel-kurabe', input_config: {requests: {requests: reqs.map(x => ({request: x.body, metadata: {key: x.cid}}))}}}}});
     if (r.status >= 400) throw new Error(await errMessage(r));
     return (await r.json()).name;
@@ -1370,7 +1370,8 @@ async function saveRunData(id, body) {
 }
 async function saveJudge(id, body) {
   const r=RUNS.has(id)?clone(RUNS.get(id)):null;
-  if (r && !r.deleted) { r.judge = body.judge; await putRun(r); }
+  if (!r || r.deleted) throw httpErr(404, '履歴が見つからないため、評価を保存できませんでした');
+  r.judge = body.judge; await putRun(r);
   return {ok: true};
 }
 async function deleteRun(id){
@@ -1512,6 +1513,7 @@ const Sync = (() => {
   function soon() { if (!on()) return; clearTimeout(timer); timer = setTimeout(() => run().catch(() => {}), 4000); }
   async function gh(method, path, body) {
     const c = cfg();
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(c.repo || '') || /(^|\/)\.+(\/|$)/.test(c.repo)) throw new Error('リポジトリ名は「ユーザー名/リポジトリ名」の形で入力してください');
     const r = await realFetch(`${BASE.github}/repos/${c.repo}${path}`, {method, cache: 'no-store',
       headers: {Authorization: `Bearer ${c.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? {'Content-Type': 'application/json'} : {})},
       body: body ? JSON.stringify(body) : undefined});
