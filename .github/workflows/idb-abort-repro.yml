@@ -1,0 +1,38 @@
+name: IndexedDB abort rollback probe (diagnostic only)
+on:
+  push:
+    branches: ['diag/idb-abort-repro']
+    paths:
+      - .github/workflows/idb-abort-repro.yml
+      - dev/idb_abort_repro.py
+permissions:
+  contents: write
+concurrency:
+  group: idb-abort-repro
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/diag/idb-abort-repro'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated test browsers
+        continue-on-error: true
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium webkit
+      - name: Run probe (no app code, no keys, no user data)
+        continue-on-error: true
+        run: python dev/idb_abort_repro.py
+      - name: Record result on the diagnostic branch only
+        run: |
+          test -f dev/idb-abort-repro-results.json || echo '{"suite":"idb-abort-repro","runner_error":"probe produced no output"}' > dev/idb-abort-repro-results.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- dev/idb-abort-repro-results.json
+          git diff --cached --quiet || git commit -m 'Record IndexedDB abort probe result (diagnostic branch only)'
+          git push origin HEAD:refs/heads/diag/idb-abort-repro
