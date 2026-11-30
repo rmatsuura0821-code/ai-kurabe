@@ -1,4 +1,4 @@
-name: Rerun reviewed safety finalizer with localhost-only base override guard
+name: Rerun reviewed safety finalizer with usage reporting for abnormal endings
 on:
   push:
     branches: [main]
@@ -25,7 +25,7 @@ jobs:
         run: |
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium webkit
-      - name: Verify reviewed finalizer hash, add guarded localhost-only candidate, run all gates
+      - name: Verify reviewed finalizer hash, add guarded usage-reporting candidate, run all gates
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
@@ -36,15 +36,17 @@ jobs:
           assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
           body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
           needle="    subprocess.run(['node','--check','backend.js'],check=True)"
-          swaps=[("CODE=['backend.js','index.html','dev/data_safety_smoke.py']","CODE=['backend.js','index.html','builder.html','dev/data_safety_smoke.py']"),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Restrict development API base overrides to localhost after all safety checks pass'")]
+          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Report usage for answers that end abnormally after all safety checks pass'")]
           for old,new in swaps:
               assert body.count(old)==1,'Finalizer text not as reviewed: '+old
               body=body.replace(old,new)
           assert body.count(needle)==1
-          extra=r"""    replace_many('backend.js','7a3772500cd1a516b6412d61a40399efe28dd7a2',[("(() => { try { return JSON.parse(localStorage.getItem('kurabe_bases') || '{}'); } catch { return {}; } })()","(() => { try { const raw = JSON.parse(localStorage.getItem('kurabe_bases') || '{}'), out = {}; for (const [k, v] of Object.entries(raw && typeof raw === 'object' ? raw : {})) { try { if (typeof v === 'string' && ['127.0.0.1', 'localhost'].includes(new URL(v).hostname)) out[k] = v; } catch {} } return out; } catch { return {}; } })()",1)])
-              replace_many('builder.html','bde942256a2f6f113dbf37fae903b68b8dcdf346',[("load('kurabe_bases', {}));","Object.fromEntries(Object.entries(load('kurabe_bases', {}) || {}).filter(function (x) { try { return typeof x[1] === 'string' && ['127.0.0.1', 'localhost'].includes(new URL(x[1]).hostname); } catch (e) { return false; } })));",1)])
-              replace_many('index.html','6994d13b9a69a66815f5d6c6eb828b865e5aef33',[("./backend.js?v=20261130-safety3","./backend.js?v=20261130-safety4",1)])
-              state['additional_candidate']='Development API base overrides (kurabe_bases) accepted only for localhost and 127.0.0.1'
+          extra=r"""    replace_many('backend.js','db2f88398ded32e9db6125409c9068ca4cd7d0a5',[("async function* sse(r){","async function* sse(r,usageNow){",1),("let buf='',finished=false;","let buf='',finished=false,bad=false;",1),("(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens'))throw Error('生成が正常終了しませんでした。途中の回答です。');","(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens')){bad=true;finished=true;return ev;}",1),("if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}finally{try{rd.releaseLock();}catch{}}","if(bad)throw Object.assign(Error('生成が正常終了しませんでした。途中の回答です。'),{partial:true});if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}catch(e){if(usageNow&&e&&typeof e==='object'&&e.name!=='AbortError'){try{const u=usageNow();if(u)e.usage=u;}catch{}}throw e;}finally{try{rd.releaseLock();}catch{}}",1),("    for await (const ev of sse(r)) {\n      const t = ev.type;\n      if (t === 'message_start')","    for await (const ev of sse(r, () => usage)) {\n      const t = ev.type;\n      if (t === 'message_start')",1),("    for await (const ev of sse(r)) {\n      for (const cand of ev.candidates || []) {","    for await (const ev of sse(r, () => { const u = attUsage ? {in: ((usage || {}).in || 0) + attUsage.in, out: ((usage || {}).out || 0) + attUsage.out} : usage; return u && body.service_tier === 'flex' ? {...u, disc: 0.5} : u; })) {\n      for (const cand of ev.candidates || []) {",1),("          push({error: /failed to fetch|load failed|network/i.test(e.message || '')","          if (e && e.usage) push({usage: e.usage});\n          push({error: e && e.partial ? e.message : /failed to fetch|load failed|network/i.test(e.message || '')",1)])
+              replace_many('index.html','33265f55b6303d51ac88c2bf3e85f6033db893f3',[("./backend.js?v=20261130-safety4","./backend.js?v=20261130-safety5",1)])
+              pu=json.loads(subprocess.run(['node','dev/partial-usage-regression.cjs','backend.js'],capture_output=True,text=True).stdout)
+              assert pu['passed']==7 and pu['failed']==0,'partial-usage regression failed'
+              state['partial_usage_regression']={'passed':pu['passed'],'failed':pu['failed'],'expected':7}
+              state['additional_candidate']='Usage is reported for answers that stop at an output limit, a refusal, or an interrupted stream'
           """
           body=body.replace(needle,extra+needle)
-          exec(compile(body,'reviewed-finalizer-with-localhost-base-guard','exec'),globals())
+          exec(compile(body,'reviewed-finalizer-with-partial-usage-fix','exec'),globals())
