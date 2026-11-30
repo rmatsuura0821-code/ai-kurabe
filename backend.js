@@ -229,12 +229,12 @@ async function errParam(r) {
   const e = isObj(j) ? j.error : null;
   return isObj(e) ? ' ' + String(e.param || '') : '';
 }
-async function* sse(r){
- if(!r.body)throw Error('応答本文がありません');const rd=r.body.getReader(),dec=new TextDecoder();let buf='',finished=false;
+async function* sse(r,usageNow){
+ if(!r.body)throw Error('応答本文がありません');const rd=r.body.getReader(),dec=new TextDecoder();let buf='',finished=false,bad=false;
  const parse=line=>{if(!line.startsWith('data:'))return null;const data=line.slice(5).trim();if(!data)return null;if(data==='[DONE]'){finished=true;return null;}const ev=JSON.parse(data);
- if(['response.incomplete','response.failed'].includes(ev.type)||(ev.choices||[]).some(x=>['length','content_filter'].includes(x.finish_reason))||(ev.candidates||[]).some(x=>x.finishReason&&!['STOP','TOO_MANY_TOOL_CALLS','MALFORMED_FUNCTION_CALL','UNEXPECTED_TOOL_CALL'].includes(x.finishReason))||(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens'))throw Error('生成が正常終了しませんでした。途中の回答です。');
+ if(['response.incomplete','response.failed'].includes(ev.type)||(ev.choices||[]).some(x=>['length','content_filter'].includes(x.finish_reason))||(ev.candidates||[]).some(x=>x.finishReason&&!['STOP','TOO_MANY_TOOL_CALLS','MALFORMED_FUNCTION_CALL','UNEXPECTED_TOOL_CALL'].includes(x.finishReason))||(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens')){bad=true;finished=true;return ev;}
  if(['message_stop','error','response.completed','conversation.response.done','conversation.response.error'].includes(ev.type)||(ev.candidates||[]).some(x=>x.finishReason)||(ev.choices||[]).some(x=>x.finish_reason))finished=true;return ev;};
- try{for(;;){const{value,done}=await rd.read();if(done){buf+=dec.decode();break;}buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){const ev=parse(buf.slice(0,i).replace(/\r$/,''));buf=buf.slice(i+1);if(ev)yield ev;}}if(buf.trim()){const ev=parse(buf.trim());if(ev)yield ev;}if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}finally{try{rd.releaseLock();}catch{}}
+ try{for(;;){const{value,done}=await rd.read();if(done){buf+=dec.decode();break;}buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){const ev=parse(buf.slice(0,i).replace(/\r$/,''));buf=buf.slice(i+1);if(ev)yield ev;}}if(buf.trim()){const ev=parse(buf.trim());if(ev)yield ev;}if(bad)throw Object.assign(Error('生成が正常終了しませんでした。途中の回答です。'),{partial:true});if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}catch(e){if(usageNow&&e&&typeof e==='object'&&e.name!=='AbortError'){try{const u=usageNow();if(u)e.usage=u;}catch{}}throw e;}finally{try{rd.releaseLock();}catch{}}
 }
 
 // 通信の窓口（バッチではリクエストを組み立てるだけにするため、差し替えられるようにしておく）
@@ -582,7 +582,7 @@ async function* streamAnthropic(c, key, model, prompt, search = true, o = {}, de
       yield {error: msg};
       return;
     }
-    for await (const ev of sse(r)) {
+    for await (const ev of sse(r, () => usage)) {
       const t = ev.type;
       if (t === 'message_start') usage.in += (((ev.message || {}).usage || {}).input_tokens) || 0;
       else if (t === 'content_block_start') {
@@ -684,7 +684,7 @@ async function* streamGemini(c, key, model, prompt, search = true, o = {}) {
       yield {error: msg};
       return;
     }
-    for await (const ev of sse(r)) {
+    for await (const ev of sse(r, () => { const u = attUsage ? {in: ((usage || {}).in || 0) + attUsage.in, out: ((usage || {}).out || 0) + attUsage.out} : usage; return u && body.service_tier === 'flex' ? {...u, disc: 0.5} : u; })) {
       for (const cand of ev.candidates || []) {
         for (const part of ((cand.content || {}).parts) || []) {
           if (part.thought) {
@@ -1000,7 +1000,8 @@ function ask(body, signal) {
           for await (const ev of gen) { if (closed) return; push(ev); }
         } catch (e) {
           if (closed || (signal && signal.aborted)) return;
-          push({error: /failed to fetch|load failed|network/i.test(e.message || '') ? `接続エラー: ${e.message}（通信が切れたか、ブラウザから使えない設定の可能性があります）` : `接続エラー: ${e.message || e}`});
+          if (e && e.usage) push({usage: e.usage});
+          push({error: e && e.partial ? e.message : /failed to fetch|load failed|network/i.test(e.message || '') ? `接続エラー: ${e.message}（通信が切れたか、ブラウザから使えない設定の可能性があります）` : `接続エラー: ${e.message || e}`});
         }
         push({done: true, seconds: Math.round((now() - t0) * 10) / 10});
         close();
