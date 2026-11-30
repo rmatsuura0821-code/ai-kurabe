@@ -70,7 +70,7 @@ async def run_variant(browser, engine, width, report):
         await page.goto(BASE+'__smoke_init__');await page.evaluate(SEED)
         await page.goto(BASE);await page.wait_for_function("document.querySelectorAll('#selectedBar .pick').length===2")
         async def research():
-            await page.locator('#searchToggle').uncheck();await page.locator('#prompt').fill('画面通しテスト')
+            await page.locator('label.switch',has=page.locator('#searchToggle')).click();assert not await page.locator('#searchToggle').is_checked();await page.locator('#prompt').fill('画面通しテスト')
             before=len(state['calls'])
             await page.evaluate("()=>{document.querySelector('#runBtn').click();document.querySelector('#runBtn').click();}")
             await page.wait_for_function("document.querySelector('#status').textContent.includes('履歴に保存')&&!document.querySelector('#runBtn').disabled",timeout=30000)

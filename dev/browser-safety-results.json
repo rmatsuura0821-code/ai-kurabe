@@ -1,6 +1,6 @@
 {
   "suite": "browser-safety",
-  "source_commit": "599357d54930dbbb24e380161e6e8b0acef33f77",
+  "source_commit": "80675971154aa5bcce254baf5eea5708535347e2",
   "playwright": "1.51.0",
   "files_sha256": {
     "index.html": "97279d19b6783d3c999cb8afc98472954094fc8e212f512c70a11e37e004d5e0",
@@ -14,36 +14,248 @@
       "engine": "chromium",
       "width": 1280,
       "name": "research and duplicate-submit protection",
-      "passed": false,
-      "error": "Locator.uncheck: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"#searchToggle\")\n  -     - locator resolved to <input checked role=\"switch\" type=\"checkbox\" id=\"searchToggle\" data-testid=\"toggle-search\"/>\n  -   - attempting click action\n  -     2 × waiting for element to be visible, enabled and stable\n  -       - element is visible, enabled and stable\n  -       - scrolling into view if needed\n  -       - done scrolling\n  -       - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -     - retrying click action\n  -     - waiting 20ms\n  -     2 × waiting for element to be visible, enabled and stable\n  -       - element is visible, enabled and stable\n  -       - scrolling into view if needed\n  -       - done scrolling\n  -       - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -     - retrying click action\n  -       - waiting 100ms\n  -     58 × waiting for element to be visible, enabled and stable\n  -        - element is visible, enabled and stable\n  -        - scrolling into view if needed\n  -        - done scrolling\n  -        - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -      - retrying click action\n  -        - waiting 500ms\n"
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "follow-up persisted",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "judge scores persisted",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "analysis persisted",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "history reopens after reload",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "builder normal completion and preview",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "unstructured builder review cannot approve",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "truncated builder generation not published as complete",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "quota failure preserves existing apps",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 1280,
+      "name": "no unhandled page errors",
+      "passed": true
     },
     {
       "engine": "chromium",
       "width": 390,
       "name": "research and duplicate-submit protection",
-      "passed": false,
-      "error": "Locator.uncheck: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"#searchToggle\")\n  -     - locator resolved to <input checked role=\"switch\" type=\"checkbox\" id=\"searchToggle\" data-testid=\"toggle-search\"/>\n  -   - attempting click action\n  -     2 × waiting for element to be visible, enabled and stable\n  -       - element is visible, enabled and stable\n  -       - scrolling into view if needed\n  -       - done scrolling\n  -       - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -     - retrying click action\n  -     - waiting 20ms\n  -     2 × waiting for element to be visible, enabled and stable\n  -       - element is visible, enabled and stable\n  -       - scrolling into view if needed\n  -       - done scrolling\n  -       - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -     - retrying click action\n  -       - waiting 100ms\n  -     58 × waiting for element to be visible, enabled and stable\n  -        - element is visible, enabled and stable\n  -        - scrolling into view if needed\n  -        - done scrolling\n  -        - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -      - retrying click action\n  -        - waiting 500ms\n"
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "follow-up persisted",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "judge scores persisted",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "analysis persisted",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "history reopens after reload",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "builder normal completion and preview",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "unstructured builder review cannot approve",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "truncated builder generation not published as complete",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "quota failure preserves existing apps",
+      "passed": true
+    },
+    {
+      "engine": "chromium",
+      "width": 390,
+      "name": "no unhandled page errors",
+      "passed": true
     },
     {
       "engine": "webkit",
       "width": 1280,
       "name": "research and duplicate-submit protection",
-      "passed": false,
-      "error": "Locator.uncheck: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"#searchToggle\")\n  -     - locator resolved to <input checked role=\"switch\" type=\"checkbox\" id=\"searchToggle\" data-testid=\"toggle-search\"/>\n  -   - attempting click action\n  -     2 × waiting for element to be visible, enabled and stable\n  -       - element is visible, enabled and stable\n  -       - scrolling into view if needed\n  -       - done scrolling\n  -       - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -     - retrying click action\n  -     - waiting 20ms\n  -     2 × waiting for element to be visible, enabled and stable\n  -       - element is visible, enabled and stable\n  -       - scrolling into view if needed\n  -       - done scrolling\n  -       - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -     - retrying click action\n  -       - waiting 100ms\n  -     55 × waiting for element to be visible, enabled and stable\n  -        - element is visible, enabled and stable\n  -        - scrolling into view if needed\n  -        - done scrolling\n  -        - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -      - retrying click action\n  -        - waiting 500ms\n"
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "follow-up persisted",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "judge scores persisted",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "analysis persisted",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "history reopens after reload",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "builder normal completion and preview",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "unstructured builder review cannot approve",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "truncated builder generation not published as complete",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "quota failure preserves existing apps",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 1280,
+      "name": "no unhandled page errors",
+      "passed": true
     },
     {
       "engine": "webkit",
       "width": 390,
       "name": "research and duplicate-submit protection",
-      "passed": false,
-      "error": "Locator.uncheck: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"#searchToggle\")\n  -     - locator resolved to <input checked role=\"switch\" type=\"checkbox\" id=\"searchToggle\" data-testid=\"toggle-search\"/>\n  -   - attempting click action\n  -     2 × waiting for element to be visible, enabled and stable\n  -       - element is visible, enabled and stable\n  -       - scrolling into view if needed\n  -       - done scrolling\n  -       - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -     - retrying click action\n  -     - waiting 20ms\n  -     2 × waiting for element to be visible, enabled and stable\n  -       - element is visible, enabled and stable\n  -       - scrolling into view if needed\n  -       - done scrolling\n  -       - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -     - retrying click action\n  -       - waiting 100ms\n  -     56 × waiting for element to be visible, enabled and stable\n  -        - element is visible, enabled and stable\n  -        - scrolling into view if needed\n  -        - done scrolling\n  -        - <span class=\"track\" aria-hidden=\"true\">…</span> intercepts pointer events\n  -      - retrying click action\n  -        - waiting 500ms\n"
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "follow-up persisted",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "judge scores persisted",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "analysis persisted",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "history reopens after reload",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "builder normal completion and preview",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "unstructured builder review cannot approve",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "truncated builder generation not published as complete",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "quota failure preserves existing apps",
+      "passed": true
+    },
+    {
+      "engine": "webkit",
+      "width": 390,
+      "name": "no unhandled page errors",
+      "passed": true
     }
   ],
   "traffic": [
     {
       "engine": "chromium",
       "width": 1280,
-      "mocked_provider_calls": 0,
+      "mocked_provider_calls": 15,
       "blocked_hosts": [
         "cdn.jsdelivr.net"
       ]
@@ -51,7 +263,7 @@
     {
       "engine": "chromium",
       "width": 390,
-      "mocked_provider_calls": 0,
+      "mocked_provider_calls": 15,
       "blocked_hosts": [
         "cdn.jsdelivr.net"
       ]
@@ -59,7 +271,7 @@
     {
       "engine": "webkit",
       "width": 1280,
-      "mocked_provider_calls": 0,
+      "mocked_provider_calls": 15,
       "blocked_hosts": [
         "cdn.jsdelivr.net"
       ]
@@ -67,7 +279,7 @@
     {
       "engine": "webkit",
       "width": 390,
-      "mocked_provider_calls": 0,
+      "mocked_provider_calls": 15,
       "blocked_hosts": [
         "cdn.jsdelivr.net"
       ]
@@ -109,7 +321,8 @@
       }
     ]
   },
-  "passed": 0,
-  "failed": 4,
-  "complete_variants": 0
+  "passed": 40,
+  "failed": 0,
+  "complete_variants": 4,
+  "test_script_sha256": "817788d31f631b26db034e20a4f597fd293d1bd742e24f1d556a575704b8f9ef"
 }
