@@ -1,0 +1,63 @@
+name: Stream recovery regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend.js
+      - dev/stream-recovery-regression.cjs
+      - .github/workflows/stream-recovery-regression.yml
+permissions:
+  contents: write
+concurrency:
+  group: stream-recovery-regression
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore recoverable Gemini events without disabling EOF checks
+        shell: python
+        run: |
+          import hashlib, pathlib
+          path = pathlib.Path('backend.js')
+          data = path.read_bytes()
+          text = data.decode('utf-8')
+          old = "(ev.candidates||[]).some(x=>x.finishReason&&x.finishReason!=='STOP')"
+          new = "(ev.candidates||[]).some(x=>x.finishReason&&!['STOP','TOO_MANY_TOOL_CALLS','MALFORMED_FUNCTION_CALL','UNEXPECTED_TOOL_CALL'].includes(x.finishReason))"
+          if old in text:
+              sha = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+              assert sha == 'df95043a440103479e0989051e1d19a2eac0bab0', 'Backend changed; refusing to patch'
+              assert text.count(old) == 1
+              text = text.replace(old, new)
+              index = pathlib.Path('index.html')
+              content = index.read_bytes()
+              assert hashlib.sha1(b'blob ' + str(len(content)).encode() + b'\0' + content).hexdigest() == '100c987385bbd445c99dd4b84b8b85a7f75f0509', 'Index changed; refusing to patch'
+              html = content.decode('utf-8')
+              url = './backend.js?v=20261130-safety'
+              assert html.count(url) == 1
+              path.write_text(text, encoding='utf-8')
+              index.write_text(html.replace(url, './backend.js?v=20261130-safety2'), encoding='utf-8')
+          else:
+              assert new in text, 'Expected stream guard was not found'
+      - name: Syntax and nine mocked recovery checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check backend.js
+          node --check dev/stream-recovery-regression.cjs
+          node dev/stream-recovery-regression.cjs > dev/stream-recovery-results.json
+          cat dev/stream-recovery-results.json
+      - name: Commit verified patch and regression report
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check
+          git add backend.js index.html dev/stream-recovery-results.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Restore Gemini recoverable stream retries and record regression results'
+          git push origin HEAD:main
