@@ -1,0 +1,822 @@
+{
+  "suite": "idb-abort-repro",
+  "purpose": "diagnostic only; not evidence about app code",
+  "playwright": "1.51.0",
+  "expected_state": {
+    "kv": {
+      "keys": [
+        "k"
+      ],
+      "values": [
+        "kept"
+      ]
+    },
+    "runs": {
+      "keys": [
+        1
+      ],
+      "values": [
+        {
+          "id": 1,
+          "v": "kept"
+        }
+      ]
+    },
+    "batches": {
+      "keys": [],
+      "values": []
+    }
+  },
+  "environments": {
+    "chromium:ephemeral": {
+      "browser_version": "134.0.6998.35",
+      "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/134.0.6998.35 Safari/537.36",
+      "cases": {
+        "new_key_single_store": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        },
+        "overwrite_single_store": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        },
+        "new_key_abort_before_success": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        },
+        "multi_store_second_connection": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        }
+      }
+    },
+    "webkit:ephemeral": {
+      "browser_version": "18.4",
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+      "cases": {
+        "new_key_single_store": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1,
+                2
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                },
+                "<undefined>"
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1,
+                2
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                },
+                "<undefined>"
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": false,
+          "rolled_back_other_tab": false
+        },
+        "overwrite_single_store": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        },
+        "new_key_abort_before_success": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        },
+        "multi_store_second_connection": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k",
+                "x"
+              ],
+              "values": [
+                "kept",
+                "<undefined>"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1,
+                3
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                },
+                "<undefined>"
+              ]
+            },
+            "batches": {
+              "keys": [
+                4
+              ],
+              "values": [
+                "<undefined>"
+              ]
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k",
+                "x"
+              ],
+              "values": [
+                "kept",
+                "<undefined>"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1,
+                3
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                },
+                "<undefined>"
+              ]
+            },
+            "batches": {
+              "keys": [
+                4
+              ],
+              "values": [
+                "<undefined>"
+              ]
+            }
+          },
+          "rolled_back_same_tab": false,
+          "rolled_back_other_tab": false
+        }
+      }
+    },
+    "webkit:persistent": {
+      "browser_version": null,
+      "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+      "cases": {
+        "new_key_single_store": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        },
+        "overwrite_single_store": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        },
+        "new_key_abort_before_success": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        },
+        "multi_store_second_connection": {
+          "seeded": "complete",
+          "outcome": "abort",
+          "same_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "other_tab": {
+            "read_transaction": "complete",
+            "kv": {
+              "keys": [
+                "k"
+              ],
+              "values": [
+                "kept"
+              ]
+            },
+            "runs": {
+              "keys": [
+                1
+              ],
+              "values": [
+                {
+                  "id": 1,
+                  "v": "kept"
+                }
+              ]
+            },
+            "batches": {
+              "keys": [],
+              "values": []
+            }
+          },
+          "rolled_back_same_tab": true,
+          "rolled_back_other_tab": true
+        }
+      }
+    }
+  },
+  "summary": {
+    "chromium:ephemeral": {
+      "new_key_single_store": [
+        true,
+        true
+      ],
+      "overwrite_single_store": [
+        true,
+        true
+      ],
+      "new_key_abort_before_success": [
+        true,
+        true
+      ],
+      "multi_store_second_connection": [
+        true,
+        true
+      ]
+    },
+    "webkit:ephemeral": {
+      "new_key_single_store": [
+        false,
+        false
+      ],
+      "overwrite_single_store": [
+        true,
+        true
+      ],
+      "new_key_abort_before_success": [
+        true,
+        true
+      ],
+      "multi_store_second_connection": [
+        false,
+        false
+      ]
+    },
+    "webkit:persistent": {
+      "new_key_single_store": [
+        true,
+        true
+      ],
+      "overwrite_single_store": [
+        true,
+        true
+      ],
+      "new_key_abort_before_success": [
+        true,
+        true
+      ],
+      "multi_store_second_connection": [
+        true,
+        true
+      ]
+    }
+  }
+}
