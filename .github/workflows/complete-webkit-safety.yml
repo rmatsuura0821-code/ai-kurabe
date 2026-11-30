@@ -1,4 +1,4 @@
-name: Rerun reviewed safety finalizer with usage reporting for abnormal endings
+name: Rerun reviewed safety finalizer with remaining data-safety fixes
 on:
   push:
     branches: [main]
@@ -25,7 +25,7 @@ jobs:
         run: |
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium webkit
-      - name: Verify reviewed finalizer hash, add guarded usage-reporting candidate, run all gates
+      - name: Verify reviewed finalizer hash, add guarded candidates, run all gates
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
@@ -36,17 +36,20 @@ jobs:
           assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
           body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
           needle="    subprocess.run(['node','--check','backend.js'],check=True)"
-          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Report usage for answers that end abnormally after all safety checks pass'")]
+          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("CODE=['backend.js','index.html','dev/data_safety_smoke.py']","CODE=['backend.js','index.html','builder.html','dev/data_safety_smoke.py']"),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Fix stuck history deletion, sync and import safety issues after all safety checks pass'")]
           for old,new in swaps:
               assert body.count(old)==1,'Finalizer text not as reviewed: '+old
               body=body.replace(old,new)
           assert body.count(needle)==1
-          extra=r"""    replace_many('backend.js','db2f88398ded32e9db6125409c9068ca4cd7d0a5',[("async function* sse(r){","async function* sse(r,usageNow){",1),("let buf='',finished=false;","let buf='',finished=false,bad=false;",1),("(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens'))throw Error('生成が正常終了しませんでした。途中の回答です。');","(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens')){bad=true;finished=true;return ev;}",1),("if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}finally{try{rd.releaseLock();}catch{}}","if(bad)throw Object.assign(Error('生成が正常終了しませんでした。途中の回答です。'),{partial:true});if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}catch(e){if(usageNow&&e&&typeof e==='object'&&e.name!=='AbortError'){try{const u=usageNow();if(u)e.usage=u;}catch{}}throw e;}finally{try{rd.releaseLock();}catch{}}",1),("    for await (const ev of sse(r)) {\n      const t = ev.type;\n      if (t === 'message_start')","    for await (const ev of sse(r, () => usage)) {\n      const t = ev.type;\n      if (t === 'message_start')",1),("    for await (const ev of sse(r)) {\n      for (const cand of ev.candidates || []) {","    for await (const ev of sse(r, () => { const u = attUsage ? {in: ((usage || {}).in || 0) + attUsage.in, out: ((usage || {}).out || 0) + attUsage.out} : usage; return u && body.service_tier === 'flex' ? {...u, disc: 0.5} : u; })) {\n      for (const cand of ev.candidates || []) {",1),("          push({error: /failed to fetch|load failed|network/i.test(e.message || '')","          if (e && e.usage) push({usage: e.usage});\n          push({error: e && e.partial ? e.message : /failed to fetch|load failed|network/i.test(e.message || '')",1)])
-              replace_many('index.html','33265f55b6303d51ac88c2bf3e85f6033db893f3',[("./backend.js?v=20261130-safety4","./backend.js?v=20261130-safety5",1)])
-              pu=json.loads(subprocess.run(['node','dev/partial-usage-regression.cjs','backend.js'],capture_output=True,text=True).stdout)
-              assert pu['passed']==7 and pu['failed']==0,'partial-usage regression failed'
-              state['partial_usage_regression']={'passed':pu['passed'],'failed':pu['failed'],'expected':7}
-              state['additional_candidate']='Usage is reported for answers that stop at an output limit, a refusal, or an interrupted stream'
+          extra=r"""    replace_many('backend.js','91bdcf8e9ff261e2ec594aaa7c3e83dd76b7cc18',[("    for (const r of await IDB.all('runs')) RUNS.set(r.id, r);\n    for (const b of await IDB.all('batches')) BATCHES.set(b.id, b);","    for (const r of await IDB.all('runs')) if (isObj(r)) RUNS.set(r.id, r);\n    for (const b of await IDB.all('batches')) if (isObj(b)) BATCHES.set(b.id, b);",1),("RUNS.clear();for(const r of runs)RUNS.set(r.id,r);BATCHES.clear();for(const job of jobs)BATCHES.set(job.id,job);","RUNS.clear();for(const r of runs)if(isObj(r))RUNS.set(r.id,r);BATCHES.clear();for(const job of jobs)if(isObj(job))BATCHES.set(job.id,job);",1),("        stop = (ev.delta || {}).stop_reason || stop;\n      } else if (t === 'error')","        stop = (ev.delta || {}).stop_reason || stop;\n        if (stop === 'max_tokens') yield {note: LIMIT_NOTE + (gotText ? '' : THINK_NOTE)};\n      } else if (t === 'error')",1),("    if (stop === 'max_tokens') yield {note: LIMIT_NOTE + (gotText ? '' : THINK_NOTE)};\n    break;\n  }\n  if (sources.length) yield {sources};\n  yield {usage};","    break;\n  }\n  if (sources.length) yield {sources};\n  yield {usage};",1),("  const save = async kw => { Object.assign(row, kw, {updated: now()}); await putBatch(row); };\n","  const save = async kw => { Object.assign(row, kw, {updated: now()}); await putBatch(row); };\n  const gone = async r => { if (r.status === 404 && row.cancelRequested) await save({status: 'error', note: '取り消し後、API側でこのバッチが見つかりませんでした', results: Object.fromEntries(items.map(x => [x.key, {error: '取り消しました'}]))}); };\n",1),(" const jobs=liveBatches().filter(b=>b.run_id===id);for(const job of jobs)if(job.status==='pending'&&!job.cancelRequested)await cancelBatch(job.id);\n if(jobs.some(job=>job.status==='pending'))throw"," const jobs=liveBatches().filter(b=>b.run_id===id),can=job=>job.status==='pending'&&!!keys()[job.provider]&&!!job.remote;for(const job of jobs)if(can(job)&&!job.cancelRequested)await cancelBatch(job.id);\n if(jobs.some(can))throw",1),("        let data;try{data=JSON.parse(b64dec(blob.content));}catch{throw Error('同期データが不正です: '+p);}\n","        let data;try{data=JSON.parse(b64dec(blob.content));if(p==='settings.json'||p==='keys.json'){if(!isObj(data))throw Error('形式が不正です');if(p==='settings.json')for(const f of SYNC_FIELDS)if(data[f]){if(!isObj(data[f]))throw Error('形式が不正です');validateSetting(f,data[f].v);}}else validateRecord(data,p.startsWith('batches/'));}catch{flags.bad=(flags.bad||0)+1;continue;}\n",1),("        if (!flags.keyFail) status.msg = '';\n","        if (!flags.keyFail) status.msg = flags.bad ? `同期済み（同期先の不正なファイル${flags.bad}件は読み飛ばしました）` : '';\n",1),("if(data.keys){settings.keys={...keys(),...data.keys};st.keys=Date.now();}settings.stamps=st;","settings.stamps=st;",1),("  return {runs: n};\n}\n\n// ---------- 窓口","  return {runs: n, keysIgnored: !!data.keys};\n}\n\n// ---------- 窓口",1),("if (r.status >= 400) return;","if (r.status >= 400) return gone(r);",4)])
+              replace_many('builder.html','6e2b6b19cf4fabb02ff131bf419dbac2a2e29ca5',[("media-src data: blob:\";","media-src data: blob:; form-action 'none'; base-uri 'none'\";",1)])
+              replace_many('index.html','2379fa947603ee5638ee135a9ac3a9163a19db2b',[("./backend.js?v=20261130-safety5","./backend.js?v=20261130-safety6",1)])
+              state['extra_regressions']={}
+              for name,count in [('remaining-fixes',13),('partial-usage',7)]:
+                  out=json.loads(subprocess.run(['node','dev/'+name+'-regression.cjs','backend.js'],capture_output=True,text=True).stdout)
+                  state['extra_regressions'][name]={'passed':out['passed'],'failed':out['failed'],'expected':count}
+                  assert out['passed']==count and out['failed']==0,name+' regression failed'
+              state['additional_candidate']='Deletable history without a usable key, sync skips invalid remote files, backup import never replaces API keys, records without a value do not stop loading, Claude limit note, builder CSP form-action and base-uri'
           """
           body=body.replace(needle,extra+needle)
-          exec(compile(body,'reviewed-finalizer-with-partial-usage-fix','exec'),globals())
+          exec(compile(body,'reviewed-finalizer-with-remaining-fixes','exec'),globals())
