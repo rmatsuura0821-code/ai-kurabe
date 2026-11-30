@@ -1,7 +1,7 @@
 {
   "suite": "data-safety",
-  "source_commit": "20e688f65644797d70842686759b4a8257eb7d99",
-  "backend_sha256": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
+  "source_commit": "8138b750a5f6e483baae7aa76db8b2d7af36fb2e",
+  "backend_sha256": "fe5e68c82674687e3e91cb2b3e103d1bfd592b668625ae7b8c8d896237eaf822",
   "checks": [
     {
       "engine": "chromium",
@@ -77,7 +77,7 @@
       "engine": "webkit",
       "name": "multi-store backup abort rolls back all stores",
       "passed": false,
-      "error": "Error(\"Page.evaluate: TypeError: undefined is not an object (evaluating 'r.id')\")"
+      "error": "Error('Page.evaluate: Error: @http://127.0.0.1:9400/backend.js:93:45')"
     }
   ],
   "web_locks": {
@@ -98,7 +98,7 @@
   "tested_candidate_files_sha256": {
     "index.html": "af8defb4d8207a547b55a5cd1104d5587df35af6fa8fa328eac0cc11215a96a5",
     "app.js": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
-    "backend.js": "263aa69f41ac0bba78039c154b6301a10fa784938dc76ec3dcbcb4fbeb864fab",
+    "backend.js": "fe5e68c82674687e3e91cb2b3e103d1bfd592b668625ae7b8c8d896237eaf822",
     "builder.html": "bfbfb55ad93654583e5f81177fc1fa4c53b6b5425fd890867324dc0637206b76"
   }
 }
