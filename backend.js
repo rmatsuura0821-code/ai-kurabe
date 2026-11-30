@@ -232,7 +232,7 @@ async function errParam(r) {
 async function* sse(r){
  if(!r.body)throw Error('応答本文がありません');const rd=r.body.getReader(),dec=new TextDecoder();let buf='',finished=false;
  const parse=line=>{if(!line.startsWith('data:'))return null;const data=line.slice(5).trim();if(!data)return null;if(data==='[DONE]'){finished=true;return null;}const ev=JSON.parse(data);
- if(['response.incomplete','response.failed'].includes(ev.type)||(ev.choices||[]).some(x=>['length','content_filter'].includes(x.finish_reason))||(ev.candidates||[]).some(x=>x.finishReason&&x.finishReason!=='STOP')||(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens'))throw Error('生成が正常終了しませんでした。途中の回答です。');
+ if(['response.incomplete','response.failed'].includes(ev.type)||(ev.choices||[]).some(x=>['length','content_filter'].includes(x.finish_reason))||(ev.candidates||[]).some(x=>x.finishReason&&!['STOP','TOO_MANY_TOOL_CALLS','MALFORMED_FUNCTION_CALL','UNEXPECTED_TOOL_CALL'].includes(x.finishReason))||(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens'))throw Error('生成が正常終了しませんでした。途中の回答です。');
  if(['message_stop','error','response.completed','conversation.response.done','conversation.response.error'].includes(ev.type)||(ev.candidates||[]).some(x=>x.finishReason)||(ev.choices||[]).some(x=>x.finish_reason))finished=true;return ev;};
  try{for(;;){const{value,done}=await rd.read();if(done){buf+=dec.decode();break;}buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){const ev=parse(buf.slice(0,i).replace(/\r$/,''));buf=buf.slice(i+1);if(ev)yield ev;}}if(buf.trim()){const ev=parse(buf.trim());if(ev)yield ev;}if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}finally{try{rd.releaseLock();}catch{}}
 }

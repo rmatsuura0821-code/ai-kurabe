@@ -1,0 +1,46 @@
+{
+  "suite": "stream-recovery",
+  "source": "backend.js",
+  "backend_sha256": "a9c707c8118e7aabd5b805977411656d4b74e1c7cd43b31808ef32c3c77a599a",
+  "total": 9,
+  "passed": 9,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Gemini retries after TOO_MANY_TOOL_CALLS",
+      "passed": true
+    },
+    {
+      "name": "Gemini retries after MALFORMED_FUNCTION_CALL",
+      "passed": true
+    },
+    {
+      "name": "Gemini retries after UNEXPECTED_TOOL_CALL",
+      "passed": true
+    },
+    {
+      "name": "Gemini output limit still fails",
+      "passed": true
+    },
+    {
+      "name": "Gemini safety refusal still fails",
+      "passed": true
+    },
+    {
+      "name": "EOF before terminal event still fails",
+      "passed": true
+    },
+    {
+      "name": "Trailing terminal line without newline works",
+      "passed": true
+    },
+    {
+      "name": "OpenAI incomplete response still fails",
+      "passed": true
+    },
+    {
+      "name": "Normal OpenAI response completes",
+      "passed": true
+    }
+  ]
+}
