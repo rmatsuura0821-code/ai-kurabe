@@ -1,7 +1,7 @@
 {
   "suite": "data-safety",
-  "source_commit": "2a01dcb79c686699b8e38bf28f6652e4590c1092",
-  "backend_sha256": "3ed0687244a491b5f2d2ae24e8b958a8fd9f312d1c40fee570985ef91423e130",
+  "source_commit": "501cc0246d93c3b61716a43eea11253dfa55a18c",
+  "backend_sha256": "9b5dbfc1ecff215afdcd0ac9ca03e3a77f7b80ced82034dcea9b1d51c0f93e52",
   "checks": [
     {
       "engine": "chromium",
@@ -101,10 +101,9 @@
   "passed": 16,
   "failed": 0,
   "tested_candidate_files_sha256": {
-    "index.html": "730db6a202923765503f99b2557ae35ebcae9fd57ab6201a4d94ef52c35f3633",
+    "index.html": "94d0093b78fa047b675d1797d8081c978c8957a7a015dc77b34b363307fba762",
     "app.js": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
-    "backend.js": "3ed0687244a491b5f2d2ae24e8b958a8fd9f312d1c40fee570985ef91423e130",
-    "builder.html": "b88b9b9de8ba6728b97ac54eaa669385c6a3bf6759f12092be06604d92c6e1b7"
-  },
-  "validated_commit": "e0e78595936b4415e0be2dbf230914269ff6f1e3"
+    "backend.js": "9b5dbfc1ecff215afdcd0ac9ca03e3a77f7b80ced82034dcea9b1d51c0f93e52",
+    "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
+  }
 }

@@ -62,8 +62,8 @@ function ready() {
   return readyP || (readyP = (async () => {
     const ks = await IDB.keys('kv');
     for (const k of ks) KV[k] = await IDB.get('kv', k);
-    for (const r of await IDB.all('runs')) RUNS.set(r.id, r);
-    for (const b of await IDB.all('batches')) BATCHES.set(b.id, b);
+    for (const r of await IDB.all('runs')) if (isObj(r)) RUNS.set(r.id, r);
+    for (const b of await IDB.all('batches')) if (isObj(b)) BATCHES.set(b.id, b);
   })());
 }
 function kvGet(k, d) { return KV[k] === undefined ? d : clone(KV[k]); }
@@ -90,7 +90,7 @@ function validateRecord(r,batch=false){
 async function reloadDiskCache(){
  const ks=await IDB.keys('kv'),entries=await Promise.all(ks.map(async k=>[k,await IDB.get('kv',k)]));
  const runs=await IDB.all('runs'),jobs=await IDB.all('batches');for(const k of Object.keys(KV))delete KV[k];for(const[k,v]of entries)KV[k]=v;
- RUNS.clear();for(const r of runs)RUNS.set(r.id,r);BATCHES.clear();for(const job of jobs)BATCHES.set(job.id,job);
+ RUNS.clear();for(const r of runs)if(isObj(r))RUNS.set(r.id,r);BATCHES.clear();for(const job of jobs)if(isObj(job))BATCHES.set(job.id,job);
 }
 let stateQueue=Promise.resolve();
 function stateOperation(fn){const task=async()=>{await ready();await reloadDiskCache();return fn();};if(navigator.locks)return navigator.locks.request('ai-kurabe-state-v1',task);const next=stateQueue.then(task,task);stateQueue=next.catch(()=>{});return next;}
@@ -618,6 +618,7 @@ async function* streamAnthropic(c, key, model, prompt, search = true, o = {}, de
       } else if (t === 'message_delta') {
         usage.out += ((ev.usage || {}).output_tokens) || 0;
         stop = (ev.delta || {}).stop_reason || stop;
+        if (stop === 'max_tokens') yield {note: LIMIT_NOTE + (gotText ? '' : THINK_NOTE)};
       } else if (t === 'error') yield {error: (ev.error || {}).message || 'エラー'};
     }
     if (stop === 'pause_turn') {
@@ -625,7 +626,6 @@ async function* streamAnthropic(c, key, model, prompt, search = true, o = {}, de
       messages = [...orig, {role: 'assistant', content}];
       continue;
     }
-    if (stop === 'max_tokens') yield {note: LIMIT_NOTE + (gotText ? '' : THINK_NOTE)};
     break;
   }
   if (sources.length) yield {sources};
@@ -1192,10 +1192,11 @@ async function checkBatch(c, row) {
     results[x.key] = err ? {error: err} : {events: finishEvents(p, ev, x.notes || [], row.created)};
   };
   const save = async kw => { Object.assign(row, kw, {updated: now()}); await putBatch(row); };
+  const gone = async r => { if (r.status === 404 && row.cancelRequested) await save({status: 'error', note: '取り消し後、API側でこのバッチが見つかりませんでした', results: Object.fromEntries(items.map(x => [x.key, {error: '取り消しました'}]))}); };
   if (p === 'openai') {
     const h = {Authorization: `Bearer ${key}`};
     const r = await c.get(`${BASE.openai}/v1/batches/${remote}`, {headers: h});
-    if (r.status >= 400) return;
+    if (r.status >= 400) return gone(r);
     const b = await r.json(), st = b.status;
     if (['validating', 'in_progress', 'finalizing', 'cancelling'].includes(st)) return save({note: `処理中（${(b.request_counts || {}).completed || 0}/${items.length}）`});
     for (const fid of [b.output_file_id, b.error_file_id]) {
@@ -1216,7 +1217,7 @@ async function checkBatch(c, row) {
   } else if (p === 'anthropic') {
     const h = ANTH_H(key);
     const r = await c.get(`${BASE.anthropic}/v1/messages/batches/${remote}`, {headers: h});
-    if (r.status >= 400) return;
+    if (r.status >= 400) return gone(r);
     const b = await r.json();
     if (b.processing_status !== 'ended') { const rc = b.request_counts || {}; return save({note: `処理中（${items.length - (rc.processing || 0)}/${items.length}）`}); }
     for (const ln of await jsonl(c, b.results_url || `${BASE.anthropic}/v1/messages/batches/${remote}/results`, h)) {
@@ -1230,7 +1231,7 @@ async function checkBatch(c, row) {
   } else if (p === 'gemini') {
     const h = {'x-goog-api-key': key};
     const r = await c.get(`${BASE.gemini}/v1beta/${remote}`, {headers: h});
-    if (r.status >= 400) return;
+    if (r.status >= 400) return gone(r);
     const b = await r.json();
     const st = ((b.metadata || {}).state) || b.state || '';
     if (/(PENDING|RUNNING)$/.test(st) || (!st && !b.done)) return save({note: '処理中'});
@@ -1250,7 +1251,7 @@ async function checkBatch(c, row) {
   } else if (p === 'mistral') {
     const h = {Authorization: `Bearer ${key}`};
     const r = await c.get(`${BASE.mistral}/v1/batch/jobs/${remote}`, {headers: h});
-    if (r.status >= 400) return;
+    if (r.status >= 400) return gone(r);
     const b = await r.json(), st = b.status;
     if (['QUEUED', 'RUNNING', 'CANCELLATION_REQUESTED'].includes(st)) return save({note: `処理中（${b.completed_requests || 0}/${items.length}）`});
     for (const fid of [b.output_file, b.error_file]) {
@@ -1373,8 +1374,8 @@ async function saveJudge(id, body) {
   return {ok: true};
 }
 async function deleteRun(id){
- const jobs=liveBatches().filter(b=>b.run_id===id);for(const job of jobs)if(job.status==='pending'&&!job.cancelRequested)await cancelBatch(job.id);
- if(jobs.some(job=>job.status==='pending'))throw httpErr(409,'取り消し要求中です。API側の終了確認後に履歴を削除してください。');
+ const jobs=liveBatches().filter(b=>b.run_id===id),can=job=>job.status==='pending'&&!!keys()[job.provider]&&!!job.remote;for(const job of jobs)if(can(job)&&!job.cancelRequested)await cancelBatch(job.id);
+ if(jobs.some(can))throw httpErr(409,'取り消し要求中です。API側の終了確認後に履歴を削除してください。');
  await putRun({id,deleted:true});for(const job of jobs)await putBatch({id:job.id,deleted:true});
   return {deleted: id};
 }
@@ -1595,7 +1596,7 @@ const Sync = (() => {
     const changed=Object.keys(remote).filter(p=>p==='keys.json'||remote[p] !== (synced[p]||{}).sha);
     for(const p of changed){
         const blob = await gh('GET', `/git/blobs/${remote[p]}`);
-        let data;try{data=JSON.parse(b64dec(blob.content));}catch{throw Error('同期データが不正です: '+p);}
+        let data;try{data=JSON.parse(b64dec(blob.content));if(p==='settings.json'||p==='keys.json'){if(!isObj(data))throw Error('形式が不正です');if(p==='settings.json')for(const f of SYNC_FIELDS)if(data[f]){if(!isObj(data[f]))throw Error('形式が不正です');validateSetting(f,data[f].v);}}else validateRecord(data,p.startsWith('batches/'));}catch{flags.bad=(flags.bad||0)+1;continue;}
         await mergeRemote(p,data,flags);if(p==='keys.json'&&flags.keyFail)continue;
         synced[p] = {sha: remote[p], h: await hashOf(data)};
     }
@@ -1639,7 +1640,7 @@ const Sync = (() => {
           if (!again) break;
         }
         status.state = 'ok'; status.at = Date.now();
-        if (!flags.keyFail) status.msg = '';
+        if (!flags.keyFail) status.msg = flags.bad ? `同期済み（同期先の不正なファイル${flags.bad}件は読み飛ばしました）` : '';
         if (flags.keys) refreshModels().catch(() => {});
       } catch (e) {
         status.state = 'error'; status.msg = e.message;
@@ -1672,11 +1673,11 @@ async function importAll(data) {
  for(const source of data.runs||[]){const r=clone(source),cur=RUNS.get(r.id);if(!cur||(r._t||0)>=(cur._t||0)){r._t=Math.max(r._t||0,Date.now());runs.push(r);}}
  for(const source of data.batches||[])if(!BATCHES.has(source.id)){const job=clone(source);job._t=Date.now();jobs.push(job);}
  for(const f of SYNC_FIELDS)if(data.settings&&data.settings[f]!==undefined){settings[f]=clone(data.settings[f]);st[f]=Date.now();}
- if(data.keys){settings.keys={...keys(),...data.keys};st.keys=Date.now();}settings.stamps=st;
+ settings.stamps=st;
  await new Promise((resolve,reject)=>{const req=indexedDB.open('ai-kurabe',1);req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result,tx=db.transaction(['kv','runs','batches'],'readwrite');for(const r of runs)tx.objectStore('runs').put(r);for(const job of jobs)tx.objectStore('batches').put(job);for(const[k,v]of Object.entries(settings))tx.objectStore('kv').put(v,k);tx.oncomplete=()=>{db.close();resolve();};tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||Error('バックアップを保存できませんでした'));};};});
  await reloadDiskCache();const n=runs.length;
   Sync.soon();
-  return {runs: n};
+  return {runs: n, keysIgnored: !!data.keys};
 }
 
 // ---------- 窓口（以前のサーバーのAPIと同じ形） ----------

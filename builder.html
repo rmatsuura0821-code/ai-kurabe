@@ -535,7 +535,7 @@ async function callSafe(key, system, user) {
 // ---------- 試しに動かす枠 ----------
 // AIが書いたコードは信用しない。sandbox には allow-scripts だけを付ける（allow-same-origin は付けない）。
 // 同じ理由で、作ったアプリをこのページから別タブで開く機能は作らない（このサイトの権限で動き、保存してあるAPIキーを読めてしまうため）。
-const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
+const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'";
 const REPORTER = function (N) {
   function s(t, m) { try { parent.postMessage({xb: N, t: t, m: String(m).slice(0, 400)}, '*'); } catch (e) {} }
   window.addEventListener('error', function (e) { s('err', (e.message || 'エラー') + (e.lineno ? '（' + e.lineno + '行目）' : '')); });
