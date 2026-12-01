@@ -1,4 +1,4 @@
-name: Rerun reviewed safety finalizer with CDN pinning and script CSP
+name: Rerun reviewed safety finalizer with CDN pinning, script CSP and CSP-safe test waits
 on:
   push:
     branches: [main]
@@ -36,24 +36,27 @@ jobs:
           assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
           body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
           needle="    subprocess.run(['node','--check','backend.js'],check=True)"
-          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Pin CDN scripts with SRI and add a script CSP after all safety checks pass'")]
+          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("CODE=['backend.js','index.html','dev/data_safety_smoke.py']","CODE=['backend.js','index.html','dev/data_safety_smoke.py','dev/browser_safety_smoke.py']"),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Pin CDN scripts with SRI and add a script CSP after all safety checks pass'")]
           for old,new in swaps:
               assert body.count(old)==1,'Finalizer text not as reviewed: '+old
               body=body.replace(old,new)
           assert body.count(needle)==1
           extra=r"""    assert blob(P('index.html').read_bytes())=='143de0ab7a831a23ee94c6486528f6836125da5d','Unexpected source: index.html'
+              replace_many('dev/browser_safety_smoke.py','3331a5f5a69f491d30f75d3e339a88853ef37d41',[("page.wait_for_function(\"document.querySelectorAll('#selectedBar .pick').length===2\"","wait_js(page,\"()=>(document.querySelectorAll('#selectedBar .pick').length===2)\"",2),("page.wait_for_function(\"document.querySelector('#status').textContent.includes('履歴に保存')&&!document.querySelector('#runBtn').disabled\"","wait_js(page,\"()=>(document.querySelector('#status').textContent.includes('履歴に保存')&&!document.querySelector('#runBtn').disabled)\"",1),("page.wait_for_function(\"document.querySelector('#fuStop').disabled\"","wait_js(page,\"()=>(document.querySelector('#fuStop').disabled)\"",1),("page.wait_for_function(\"document.querySelector('#jStatus').textContent.includes('履歴に保存')\"","wait_js(page,\"()=>(document.querySelector('#jStatus').textContent.includes('履歴に保存'))\"",1),("page.wait_for_function(\"async()=>{const r=await Kurabe.exportAll(false);return !!r.runs[0].extra?.analysis?.data;}\"","wait_js(page,\"async()=>{const r=await Kurabe.exportAll(false);return !!r.runs[0].extra?.analysis?.data;}\"",1),("page.wait_for_function(\"document.querySelectorAll('#results .card').length===2\"","wait_js(page,\"()=>(document.querySelectorAll('#results .card').length===2)\"",1),("page.wait_for_function(\"document.querySelector('#bMaker').options.length>0\"","wait_js(page,\"()=>(document.querySelector('#bMaker').options.length>0)\"",1),("page.wait_for_function(\"document.querySelector('#bStop').disabled&&document.querySelector('#bStatus').textContent.length>0\"","wait_js(page,\"()=>(document.querySelector('#bStop').disabled&&document.querySelector('#bStatus').textContent.length>0)\"",1),("page.evaluate('Kurabe.exportAll(false)')","page.evaluate('()=>Kurabe.exportAll(false)')",1),("page.evaluate(\"JSON.parse(localStorage.getItem('kurabe_x_builds')||'[]')\")","page.evaluate(\"()=>JSON.parse(localStorage.getItem('kurabe_x_builds')||'[]')\")",1),("page.evaluate(\"localStorage.getItem('kurabe_x_builds')\")","page.evaluate(\"()=>localStorage.getItem('kurabe_x_builds')\")",2),("async def run_variant(browser, engine, width, report):\n","async def wait_js(page,fn,timeout=30000):\n    end=time.monotonic()+timeout/1000\n    while True:\n        if await page.evaluate(fn):return\n        if time.monotonic()>end:raise AssertionError('Timed out waiting for: '+fn[:160])\n        await asyncio.sleep(0.05)\n\nasync def run_variant(browser, engine, width, report):\n",1)])
+              assert blob(P('dev/browser_safety_smoke.py').read_bytes())=='2de1a7b74d715add2a169d593c9842beab5e7982','Unexpected test harness result'
+              compile(P('dev/browser_safety_smoke.py').read_text(encoding='utf-8'),'browser_safety_smoke.py','exec')
               pinrun=subprocess.run(['python','dev/pin_cdn_scripts.py'],capture_output=True,text=True,timeout=420)
               assert pinrun.returncode==0,'CDN pinning failed: '+pinrun.stderr[-900:]
               pin=json.loads(pinrun.stdout)
               assert sorted(pin['browsers'])==['chromium','webkit'] and all(sorted(v)==['normal','tampered'] for v in pin['browsers'].values()),'CDN pinning browser checks incomplete'
-              assert pin['index_sha256']==sha(P('index.html').read_bytes())
+              assert pin['index_sha256']==sha(P('index.html').read_bytes())=='3099d92eae9520589ec3e652d2048914dff141a76b53113839f489217912baa0','index.html differs from the reviewed candidate (a newer library version may have been released)'
               state['cdn_pinning']={'libraries':pin['libraries'],'csp':pin['csp'],'browsers':pin['browsers']}
               state['extra_regressions']={}
               for name,count in [('url-and-judge',13),('remaining-fixes',13),('partial-usage',7)]:
                   out=json.loads(subprocess.run(['node','dev/'+name+'-regression.cjs','backend.js'],capture_output=True,text=True).stdout)
                   state['extra_regressions'][name]={'passed':out['passed'],'failed':out['failed'],'expected':count}
                   assert out['passed']==count and out['failed']==0,name+' regression failed'
-              state['additional_candidate']='CDN scripts pinned to exact versions with SRI, script CSP added to index.html'
+              state['additional_candidate']='CDN scripts pinned to exact versions with SRI, script CSP added to index.html, browser suite waits without page-side eval'
           """
           body=body.replace(needle,extra+needle)
-          exec(compile(body,'reviewed-finalizer-with-cdn-pinning','exec'),globals())
+          exec(compile(body,'reviewed-finalizer-with-cdn-pinning-and-csp-safe-waits','exec'),globals())
