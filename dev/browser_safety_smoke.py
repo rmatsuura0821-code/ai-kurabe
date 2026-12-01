@@ -29,6 +29,13 @@ def fixture_text(body, mode):
         return json.dumps({'answers':{x:{'accuracy':8,'instruction':8,'coverage':8,'clarity':8,'usefulness':8,'overall':8,'good':'明快','bad':'詳細は未確認'} for x in letters},'ranking':letters,'summary':'模擬採点'},ensure_ascii=False)
     return (body.get('model') or 'モデル')+' の模擬回答です。豊洲とお台場を比較します。'
 
+async def wait_js(page,fn,timeout=30000):
+    end=time.monotonic()+timeout/1000
+    while True:
+        if await page.evaluate(fn):return
+        if time.monotonic()>end:raise AssertionError('Timed out waiting for: '+fn[:160])
+        await asyncio.sleep(0.05)
+
 async def run_variant(browser, engine, width, report):
     context=await browser.new_context(viewport={'width':width,'height':900})
     state={'mode':'normal','calls':[],'blocked':[]}
@@ -65,42 +72,42 @@ async def run_variant(browser, engine, width, report):
         except Exception as exc:
             report['checks'].append({'engine':engine,'width':width,'name':name,'passed':False,'error':str(exc)[:1500]})
             raise
-    async def exported():return await page.evaluate('Kurabe.exportAll(false)')
+    async def exported():return await page.evaluate('()=>Kurabe.exportAll(false)')
     try:
         await page.goto(BASE+'__smoke_init__');await page.evaluate(SEED)
-        await page.goto(BASE);await page.wait_for_function("document.querySelectorAll('#selectedBar .pick').length===2")
+        await page.goto(BASE);await wait_js(page,"()=>(document.querySelectorAll('#selectedBar .pick').length===2)")
         async def research():
             await page.locator('label.switch',has=page.locator('#searchToggle')).click();assert not await page.locator('#searchToggle').is_checked();await page.locator('#prompt').fill('画面通しテスト')
             before=len(state['calls'])
             await page.evaluate("()=>{document.querySelector('#runBtn').click();document.querySelector('#runBtn').click();}")
-            await page.wait_for_function("document.querySelector('#status').textContent.includes('履歴に保存')&&!document.querySelector('#runBtn').disabled",timeout=30000)
+            await wait_js(page,"()=>(document.querySelector('#status').textContent.includes('履歴に保存')&&!document.querySelector('#runBtn').disabled)",timeout=30000)
             runs=(await exported())['runs'];assert len(runs)==1 and len(runs[0]['results'])==2
             assert all(x.get('text') and not x.get('error') for x in runs[0]['results'])
             assert len(state['calls'])-before==2
         await check('research and duplicate-submit protection',research)
         async def follow():
             await page.locator('#fuText').fill('追質問のテスト');await page.locator('#fuSend').click()
-            await page.wait_for_function("document.querySelector('#fuStop').disabled",timeout=30000)
+            await wait_js(page,"()=>(document.querySelector('#fuStop').disabled)",timeout=30000)
             runs=(await exported())['runs'];assert all(len(x.get('follow',[]))==1 and x['follow'][0].get('text') and not x['follow'][0].get('error') for x in runs[0]['results'])
         await check('follow-up persisted',follow)
         async def judge():
             await page.locator('#jRun').click()
-            await page.wait_for_function("document.querySelector('#jStatus').textContent.includes('履歴に保存')",timeout=30000)
+            await wait_js(page,"()=>(document.querySelector('#jStatus').textContent.includes('履歴に保存'))",timeout=30000)
             j=(await exported())['runs'][0]['judge'];assert len(j['judges'][0].get('scores',{}))==2 and not j['judges'][0].get('error')
         await check('judge scores persisted',judge)
         async def analysis():
             await page.locator('#aRun').click()
-            await page.wait_for_function("async()=>{const r=await Kurabe.exportAll(false);return !!r.runs[0].extra?.analysis?.data;}",timeout=30000)
+            await wait_js(page,"async()=>{const r=await Kurabe.exportAll(false);return !!r.runs[0].extra?.analysis?.data;}",timeout=30000)
             assert (await exported())['runs'][0]['extra']['analysis']['data']['common']
         await check('analysis persisted',analysis)
         async def history():
-            await page.reload();await page.wait_for_function("document.querySelectorAll('#selectedBar .pick').length===2")
+            await page.reload();await wait_js(page,"()=>(document.querySelectorAll('#selectedBar .pick').length===2)")
             await page.locator('#historyBtn').click();await page.locator('#runList .open').first.click()
-            await page.wait_for_function("document.querySelectorAll('#results .card').length===2")
+            await wait_js(page,"()=>(document.querySelectorAll('#results .card').length===2)")
             assert len((await exported())['runs'])==1
             assert await page.locator('#aOut').inner_text()
         await check('history reopens after reload',history)
-        await page.goto(BASE+'builder.html');await page.wait_for_function("document.querySelector('#bMaker').options.length>0")
+        await page.goto(BASE+'builder.html');await wait_js(page,"()=>(document.querySelector('#bMaker').options.length>0)")
         await page.locator('#bDesign').select_option('openai:'+MODEL)
         await page.locator('#bMaker').select_option('anthropic:'+CLAUDE)
         await page.locator('#bRev1').select_option('openai:'+MODEL)
@@ -110,8 +117,8 @@ async def run_variant(browser, engine, width, report):
             state['mode']=mode
             await page.locator('#bPrompt').fill('見出しと保存ボタンのアプリ '+mode)
             await page.locator('#bStart').click();await page.get_by_test_id('button-build-ok').click()
-            await page.wait_for_function("document.querySelector('#bStop').disabled&&document.querySelector('#bStatus').textContent.length>0",timeout=30000)
-            return await page.locator('#bStatus').inner_text(),await page.evaluate("JSON.parse(localStorage.getItem('kurabe_x_builds')||'[]')")
+            await wait_js(page,"()=>(document.querySelector('#bStop').disabled&&document.querySelector('#bStatus').textContent.length>0)",timeout=30000)
+            return await page.locator('#bStatus').inner_text(),await page.evaluate("()=>JSON.parse(localStorage.getItem('kurabe_x_builds')||'[]')")
         async def normal():
             status,items=await build('normal');assert status=='完成しました',status
             assert len(items)==1 and items[0]['html'] and not items[0].get('unchecked')
@@ -126,10 +133,10 @@ async def run_variant(browser, engine, width, report):
             assert not items[0]['html'] and len(items)==3 and any(x['status']=='完成しました' for x in items)
         await check('truncated builder generation not published as complete',truncated)
         async def quota():
-            before=await page.evaluate("localStorage.getItem('kurabe_x_builds')")
+            before=await page.evaluate("()=>localStorage.getItem('kurabe_x_builds')")
             await page.evaluate("()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='kurabe_x_builds')throw new DOMException('full','QuotaExceededError');return original.call(this,k,v);};}")
             status,items=await build('quota');assert not status.startswith('完成'),status
-            assert await page.evaluate("localStorage.getItem('kurabe_x_builds')")==before
+            assert await page.evaluate("()=>localStorage.getItem('kurabe_x_builds')")==before
             assert '保存できません' in await page.locator('#bStorageWarning').inner_text()
         await check('quota failure preserves existing apps',quota)
         async def clean():assert not errors,errors
