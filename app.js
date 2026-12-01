@@ -1326,10 +1326,10 @@ async function loadTrends() {
 }
 
 // ---------- 履歴 ----------
-async function loadRuns() {
+async function loadRuns(limit = 100) {
   const ul = $('#runList'); ul.innerHTML = '<li class="muted"><span class="spin"></span> 読み込み中…</li>';
   try {
-    const runs = await api('/api/runs');
+    const runs = await api('/api/runs?limit=' + limit);
     if (!runs.length) { ul.innerHTML = '<li class="muted">まだ履歴はありません。</li>'; return; }
     ul.innerHTML = '';
     runs.forEach(r => {
@@ -1343,6 +1343,12 @@ async function loadRuns() {
       li.querySelector('.del').onclick=async()=>{try{await api('/api/runs/'+r.id,{method:'DELETE'});li.remove();}catch(e){$('#status').textContent=e.message;}};
       ul.appendChild(li);
     });
+    if (runs.length >= limit) {
+      const li = document.createElement('li');
+      li.innerHTML = '<button class="link" data-testid="button-more-runs">さらに古い履歴を表示（100件ずつ）</button>';
+      li.querySelector('button').onclick = () => loadRuns(limit + 100);
+      ul.appendChild(li);
+    }
   } catch (e) { ul.innerHTML = `<li class="err">${esc(e.message)}</li>`; }
 }
 async function openRun(id){if(operationBusy){$('#status').textContent='処理中のため履歴は切り替えられません。終了か停止を待ってください。';return;}

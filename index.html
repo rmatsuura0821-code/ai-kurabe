@@ -108,6 +108,7 @@
     <h2 id="syncTitle">端末間の同期（GitHub）</h2>
     <p class="muted">MacとiPhoneなど、複数の端末で履歴・設定を共有します。自分専用の<b>非公開</b>リポジトリにデータを保存します。トークンは、そのリポジトリの「Contents：読み書き」だけを許可したもの（Fine-grained token）を使ってください。</p>
     <p class="muted" data-testid="text-sync-storage-notice"><b>保存についての注意：</b>トークンと合言葉は、この端末のブラウザの中に<b>暗号化されずに</b>保存されます。この端末やブラウザを使える人は読み出せるため、共用の端末では同期を設定しないでください。合言葉が分かると、同期先に保存された暗号化済みのAPIキーを元に戻せます。「同期をやめる」を押すと、トークンと合言葉はこの端末から消えます。</p>
+    <p class="muted" data-testid="text-sync-delete-notice"><b>削除についての注意：</b>このアプリで履歴を削除しても、同期先リポジトリの過去の変更記録（コミット履歴）には内容が残ります。完全に消したいときは、GitHubでそのリポジトリを削除してください。</p>
     <div class="sync">
       <label for="syncRepo">リポジトリ</label>
       <input id="syncRepo" type="text" placeholder="ユーザー名/ai-kurabe-data" autocomplete="off" data-testid="input-sync-repo">
@@ -208,8 +209,8 @@
   <section id="judge" class="panel judge" hidden data-testid="section-judge"></section>
   <section id="synth" class="panel" hidden data-testid="section-synth"></section>
 </main>
-<script src="./backend.js?v=20261130-safety7"></script>
-<script src="./app.js?v=20261130-safety"></script>
+<script src="./backend.js?v=20261130-safety8"></script>
+<script src="./app.js?v=20261130-safety2"></script>
 <script src="./extras.js?v=20261130-safety"></script>
 </body>
 </html>

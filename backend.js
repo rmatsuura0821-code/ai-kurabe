@@ -1001,6 +1001,7 @@ function ask(body, signal) {
         } catch (e) {
           if (closed || (signal && signal.aborted)) return;
           if (e && e.usage) push({usage: e.usage});
+          if (e && e.usage && !e.partial) push({note: '通信が途中で切れたため、費用は受信できた分だけの概算です（実際の請求はこれより多い場合があります）'});
           push({error: e && e.partial ? e.message : /failed to fetch|load failed|network/i.test(e.message || '') ? `接続エラー: ${e.message}（通信が切れたか、ブラウザから使えない設定の可能性があります）` : `接続エラー: ${e.message || e}`});
         }
         push({done: true, seconds: Math.round((now() - t0) * 10) / 10});
@@ -1062,6 +1063,15 @@ async function submitGroup(c, p, key, model, reqs) {
   }
   throw new Error('unsupported');
 }
+function batchCancelRequest(p, key, remote) {
+  const url = {openai: `${BASE.openai}/v1/batches/${remote}/cancel`, anthropic: `${BASE.anthropic}/v1/messages/batches/${remote}/cancel`,
+    gemini: `${BASE.gemini}/v1beta/${remote}:cancel`, mistral: `${BASE.mistral}/v1/batch/jobs/${remote}/cancel`}[p];
+  const headers = {openai: {Authorization: `Bearer ${key}`}, anthropic: ANTH_H(key), gemini: {'x-goog-api-key': key}, mistral: {Authorization: `Bearer ${key}`}}[p];
+  return {url, headers};
+}
+function cancelRemoteBatch(p, key, remote) {
+  try { const q = batchCancelRequest(p, key, remote); realFetch(q.url, {method: 'POST', headers: q.headers}).catch(() => {}); } catch {}
+}
 async function createBatch(body) {
   const ks = keys(), groups = new Map(), skipped = [];
   for (const it of body.items || []) {
@@ -1079,10 +1089,19 @@ async function createBatch(body) {
     const [prov, model] = gk.split('|');
     const items = reqs.map(x => ({key: x.key, cid: x.cid, model: x.model, notes: x.notes}));
     let remote = null, status = 'pending', note = '';
+    // 先に記録を残してから送る（送信後に保存できず、課金されるバッチの記録がなくなるのを防ぐ）
+    const b = {id: newId(), run_id: body.run_id, kind: body.kind || 'answer', provider: prov, model, remote: null, status: 'pending', items, results: {}, note: '送信中', created: now(), updated: now(), applied: 0};
+    try { await putBatch(b); }
+    catch (e) { for (const x of items) skipped.push({key: x.key, reason: 'この端末に記録を保存できないため、バッチでは送信しませんでした'}); continue; }
     try { remote = await submitGroup(c, prov, ks[prov], model, reqs); }
     catch (e) { status = 'error'; note = `バッチの送信に失敗しました: ${e.message}`; }
-    const b = {id: newId(), run_id: body.run_id, kind: body.kind || 'answer', provider: prov, model, remote, status, items, results: {}, note, created: now(), updated: now(), applied: 0};
-    await putBatch(b);
+    Object.assign(b, {remote, status, note, updated: now()});
+    let saved = false;
+    for (let i = 0; i < 3 && !saved; i++) { try { await putBatch(b); saved = true; } catch (e) { await sleep(300); } }
+    if (!saved && remote) {
+      cancelRemoteBatch(prov, ks[prov], remote);
+      status = 'error'; note = `バッチは送信されましたが、この端末に記録を保存できませんでした。API側の取り消しを要求しましたが、結果は確認できていません。各社の管理画面で確認してください（バッチID: ${remote}）`;
+    }
     jobs.push({id: b.id, provider: prov, status, note, keys: items.map(x => x.key)});
   }
   return {jobs, skipped};
@@ -1193,6 +1212,10 @@ async function checkBatch(c, row) {
   };
   const save = async kw => { Object.assign(row, kw, {updated: now()}); await putBatch(row); };
   const gone = async r => { if (r.status === 404 && row.cancelRequested) await save({status: 'error', note: '取り消し後、API側でこのバッチが見つかりませんでした', results: Object.fromEntries(items.map(x => [x.key, {error: '取り消しました'}]))}); };
+  if (!remote) {
+    if (now() - (row.created || 0) > 600) await save({status: 'error', note: '送信が完了したか確認できませんでした。各社の管理画面でバッチが残っていないか確認してください', results: Object.fromEntries(items.map(x => [x.key, {error: '送信を確認できませんでした'}]))});
+    return;
+  }
   if (p === 'openai') {
     const h = {Authorization: `Bearer ${key}`};
     const r = await c.get(`${BASE.openai}/v1/batches/${remote}`, {headers: h});
@@ -1342,8 +1365,10 @@ async function saveRun(body) {
   await putRun(r);
   return {id: r.id, genre: extra.genre};
 }
-function listRuns() {
-  return liveRuns().sort((a, b) => b.at - a.at).slice(0, 100).map(r => ({
+function listRuns(q) {
+  const n = Math.floor(Number(q && q.get('limit')));
+  const limit = Number.isFinite(n) && n >= 1 ? Math.min(n, 100000) : 100;
+  return liveRuns().sort((a, b) => b.at - a.at).slice(0, limit).map(r => ({
     id: r.id, prompt: r.prompt, at: r.at, count: (r.results || []).length,
     genre: (r.extra || {}).genre || classify(r.prompt),
     turns: Math.max(1, ...(r.results || []).map(x => 1 + ((x.follow || []).length))),
@@ -1723,7 +1748,7 @@ async function handle(method, url, body, signal) {
   if ((m = /^\/api\/batch\/(\d+)$/.exec(path)) && method === 'DELETE') return cancelBatch(Number(m[1]));
   if (path === '/api/genre') return {genre: classify(q.get('q') || ''), genres: GENRES};
   if (path === '/api/runs' && method === 'POST') return saveRun(B());
-  if (path === '/api/runs' && method === 'GET') return listRuns();
+  if (path === '/api/runs' && method === 'GET') return listRuns(q);
   if ((m = /^\/api\/runs\/(\d+)$/.exec(path)) && method === 'GET') return getRun(Number(m[1]));
   if ((m = /^\/api\/runs\/(\d+)$/.exec(path)) && method === 'DELETE') return deleteRun(Number(m[1]));
   if ((m = /^\/api\/runs\/(\d+)\/data$/.exec(path)) && method === 'PUT') return saveRunData(Number(m[1]), B());
