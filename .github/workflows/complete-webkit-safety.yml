@@ -1,4 +1,4 @@
-name: Rerun reviewed safety finalizer with sync storage notice
+name: Rerun reviewed safety finalizer with CDN pinning and script CSP
 on:
   push:
     branches: [main]
@@ -36,18 +36,24 @@ jobs:
           assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
           body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
           needle="    subprocess.run(['node','--check','backend.js'],check=True)"
-          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("'Fix history ID collisions and aborted saves after all safety checks pass'","'State on the settings screen that the sync token and passphrase are stored unencrypted'")]
+          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Pin CDN scripts with SRI and add a script CSP after all safety checks pass'")]
           for old,new in swaps:
               assert body.count(old)==1,'Finalizer text not as reviewed: '+old
               body=body.replace(old,new)
           assert body.count(needle)==1
-          extra=r"""    replace_many('index.html','47288d4790518ec9a82531ff96f64750b5844124',[("だけを許可したもの（Fine-grained token）を使ってください。</p>\n    <div class=\"sync\">","だけを許可したもの（Fine-grained token）を使ってください。</p>\n    <p class=\"muted\" data-testid=\"text-sync-storage-notice\"><b>保存についての注意：</b>トークンと合言葉は、この端末のブラウザの中に<b>暗号化されずに</b>保存されます。この端末やブラウザを使える人は読み出せるため、共用の端末では同期を設定しないでください。合言葉が分かると、同期先に保存された暗号化済みのAPIキーを元に戻せます。「同期をやめる」を押すと、トークンと合言葉はこの端末から消えます。</p>\n    <div class=\"sync\">",1)])
+          extra=r"""    assert blob(P('index.html').read_bytes())=='143de0ab7a831a23ee94c6486528f6836125da5d','Unexpected source: index.html'
+              pinrun=subprocess.run(['python','dev/pin_cdn_scripts.py'],capture_output=True,text=True,timeout=420)
+              assert pinrun.returncode==0,'CDN pinning failed: '+pinrun.stderr[-900:]
+              pin=json.loads(pinrun.stdout)
+              assert sorted(pin['browsers'])==['chromium','webkit'] and all(sorted(v)==['normal','tampered'] for v in pin['browsers'].values()),'CDN pinning browser checks incomplete'
+              assert pin['index_sha256']==sha(P('index.html').read_bytes())
+              state['cdn_pinning']={'libraries':pin['libraries'],'csp':pin['csp'],'browsers':pin['browsers']}
               state['extra_regressions']={}
               for name,count in [('url-and-judge',13),('remaining-fixes',13),('partial-usage',7)]:
                   out=json.loads(subprocess.run(['node','dev/'+name+'-regression.cjs','backend.js'],capture_output=True,text=True).stdout)
                   state['extra_regressions'][name]={'passed':out['passed'],'failed':out['failed'],'expected':count}
                   assert out['passed']==count and out['failed']==0,name+' regression failed'
-              state['additional_candidate']='Settings screen states that the sync token and passphrase are stored unencrypted on this device'
+              state['additional_candidate']='CDN scripts pinned to exact versions with SRI, script CSP added to index.html'
           """
           body=body.replace(needle,extra+needle)
-          exec(compile(body,'reviewed-finalizer-with-sync-storage-notice','exec'),globals())
+          exec(compile(body,'reviewed-finalizer-with-cdn-pinning','exec'),globals())
