@@ -1,6 +1,6 @@
 {
-  "source_commit": "b68757f944566e74a2757c2dbb0681e07c9b94ab",
-  "status": "complete",
+  "source_commit": "3994fb617d24dd3bfc8a5c307040f30bc8325f2f",
+  "status": "candidate_not_applied",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -9,10 +9,10 @@
       "successful": true
     },
     "browser-safety": {
-      "passed": 40,
-      "failed": 0,
+      "passed": 0,
+      "failed": 4,
       "expected": 40,
-      "successful": true
+      "successful": false
     },
     "data-safety": {
       "passed": 16,
@@ -22,40 +22,58 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "cf68c5b68f49046f2dd8cc2422f9de33f1b8f72a273a3d823f7b5b07a917c473",
-        "checkout_sha256": "cf68c5b68f49046f2dd8cc2422f9de33f1b8f72a273a3d823f7b5b07a917c473"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
-        "checkout_sha256": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "9a6c95605e251dfed6413094f018ad3feaec8e1ac9e45e1ea87832839480e032",
-        "checkout_sha256": "9a6c95605e251dfed6413094f018ad3feaec8e1ac9e45e1ea87832839480e032"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
     "Linux WebKit, not iPhone Safari",
     "Browser suite blocks CDN scripts and tests the fallback renderer"
   ],
+  "cdn_pinning": {
+    "libraries": [
+      {
+        "name": "marked",
+        "version": "12.0.2",
+        "url": "https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js",
+        "integrity": "sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi",
+        "bytes": 35479
+      },
+      {
+        "name": "dompurify",
+        "version": "3.5.0",
+        "url": "https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js",
+        "integrity": "sha384-DOUwTXbuiiQxlONuue5N42674XXDfjIJ/LTPtJMZ2ZV1Ir4NRQ3OnM/yM505YQAc",
+        "bytes": 30839
+      }
+    ],
+    "csp": "script-src 'self' 'sha256-GRqTQiLptG6wuhtB52asFIQM5iVu0U4w9MQbYH/xszE=' https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js; object-src 'none'; base-uri 'none'; form-action 'none'",
+    "browsers": {
+      "chromium": {
+        "normal": {
+          "marked": "object",
+          "purify": "function",
+          "violations_before_attack": 0,
+          "injected_scripts_blocked": 2
+        },
+        "tampered": {
+          "marked": "undefined",
+          "app_still_starts": true
+        }
+      },
+      "webkit": {
+        "normal": {
+          "marked": "object",
+          "purify": "function",
+          "violations_before_attack": 0,
+          "injected_scripts_blocked": 2
+        },
+        "tampered": {
+          "marked": "undefined",
+          "app_still_starts": true
+        }
+      }
+    }
+  },
   "extra_regressions": {
     "url-and-judge": {
       "passed": 13,
@@ -73,19 +91,12 @@
       "expected": 7
     }
   },
-  "additional_candidate": "Settings screen states that the sync token and passphrase are stored unencrypted on this device",
+  "additional_candidate": "CDN scripts pinned to exact versions with SRI, script CSP added to index.html",
   "candidate_files_sha256": {
-    "index.html": "cf68c5b68f49046f2dd8cc2422f9de33f1b8f72a273a3d823f7b5b07a917c473",
+    "index.html": "3099d92eae9520589ec3e652d2048914dff141a76b53113839f489217912baa0",
     "app.js": "bea5027ad06137de296ddd19b9ead02735fcd70beed592bbcea5058699cf0cbc",
     "backend.js": "9a6c95605e251dfed6413094f018ad3feaec8e1ac9e45e1ea87832839480e032",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
   },
-  "validated_commit": "9fad44ee851126927f9ee0506c3b1dbcab8e6bd8",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
-    }
-  }
+  "error": "Candidate did not pass every suite; production code will not be committed"
 }
