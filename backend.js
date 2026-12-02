@@ -1199,7 +1199,7 @@ async function jsonl(c, url, headers) {
   if (r.status >= 400) throw new Error(await errMessage(r));
   return (await r.text()).split('\n').filter(x => x.trim()).map(x => JSON.parse(x));
 }
-async function checkBatch(c, row) {
+async function checkBatch(c, row, persist = r => putBatch(r)) {
   const p = row.provider, remote = row.remote, key = keys()[p];
   if (!key) return;
   const items = row.items || [];
@@ -1210,7 +1210,7 @@ async function checkBatch(c, row) {
     const x = byCid[cid]; if (!x) return;
     results[x.key] = err ? {error: err} : {events: finishEvents(p, ev, x.notes || [], row.created)};
   };
-  const save = async kw => { Object.assign(row, kw, {updated: now()}); await putBatch(row); };
+  const save = async kw => { Object.assign(row, kw, {updated: now()}); await persist(row, kw); };
   const gone = async r => { if (r.status === 404 && row.cancelRequested) await save({status: 'error', note: '取り消し後、API側でこのバッチが見つかりませんでした', results: Object.fromEntries(items.map(x => [x.key, {error: '取り消しました'}]))}); };
   if (!remote) {
     if (now() - (row.created || 0) > 600) await save({status: 'error', note: '送信が完了したか確認できませんでした。各社の管理画面でバッチが残っていないか確認してください', results: Object.fromEntries(items.map(x => [x.key, {error: '送信を確認できませんでした'}]))});
@@ -1293,28 +1293,36 @@ async function checkBatch(c, row) {
   await save({status: fail ? 'error' : 'done', results, note: fail || ''});
 }
 let lastPoll = 0, polling = null;
+// 最新の記録を読み直してから書く。確認中に他のタブで取り消し・削除・完了になっていたら上書きしない
+function patchBatch(row, kw, local = true) {
+  return stateOperation(async () => {
+    const cur = BATCHES.get(row.id);
+    if (!cur || cur.deleted || cur.status !== 'pending') return;
+    await putBatch(Object.assign(clone(cur), kw, {updated: now()}), local);
+  });
+}
 function pollBatches(force) {
   if (polling) return polling;
   if (!force && Date.now() - lastPoll < 15000) return Promise.resolve();
   lastPoll = Date.now();
   return polling = (async () => {
-    const rows = liveBatches().filter(b => b.status === 'pending');
+    // 通信の間は保存用のロックを握らない（他のタブや操作を待たせないため）。記録の読み書きのときだけロックを取る
+    const rows = await stateOperation(() => liveBatches().filter(b => b.status === 'pending'));
     const c = httpClient();
     for (const row of rows) {
-      try { await checkBatch(c, row); }
-      catch (e) { row.note = `確認に失敗（あとで再試行します）: ${e.message}`.slice(0, 300); row.updated = now(); await putBatch(row, false); }
+      try { await checkBatch(c, row, patchBatch); }
+      catch (e) { await patchBatch(row, {note: `確認に失敗（あとで再試行します）: ${e.message}`.slice(0, 300)}, false).catch(() => {}); }
     }
   })().finally(() => { polling = null; });
 }
 // 画面を開いている間は1分ごとに確かめる
-setInterval(() => { if (!document.hidden && liveBatches().some(b => b.status === 'pending')) stateOperation(()=>pollBatches(true)).catch(() => {}); }, 60000);
+setInterval(() => { if (!document.hidden && liveBatches().some(b => b.status === 'pending')) pollBatches(true).catch(() => {}); }, 60000);
 const bout = (b, full = true) => {
   const o = {id: b.id, run_id: b.run_id, kind: b.kind, provider: b.provider, model: b.model, status: b.status, note: b.note, created: b.created, updated: b.updated, applied: b.applied, keys: (b.items || []).map(x => x.key)};
   if (full) o.results = b.results || {};
   return o;
 };
 async function listBatches(q) {
-  if (q.get('check') === '1') await pollBatches(false);
   const rid = Number(q.get('run_id') || 0);
   const all = liveBatches().sort((a, b) => a.created - b.created);
   if (rid) return {batches: all.filter(b => b.run_id === rid).map(b => bout(b))};
@@ -1762,6 +1770,7 @@ window.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input.url;
   if (!/^\/api\//.test(url)) return realFetch(input, init);
   try {
+    if ((init.method||'GET').toUpperCase()==='GET' && /^\/api\/batch\?(.*&)?check=1(&|$)/.test(url)) await pollBatches(false);
     const out=await stateOperation(()=>handle((init.method||'GET').toUpperCase(),url,init.body,init.signal));
     return out instanceof Response ? out : jsonResp(out);
   } catch (e) {
