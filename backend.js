@@ -364,7 +364,8 @@ let refreshing = null;
 const MODELS_REFRESH_H = 6;
 function refreshModels() {
   return refreshing || (refreshing = (async () => {
-    const k = keys(), old = kvGet('models', {});
+    // 各社への問い合わせの間は保存用のロックを握らない。記録の読み書きのときだけロックを取る
+    const [k, old] = await stateOperation(() => [keys(), kvGet('models', {})]);
     const models = {}, notes = {};
     await Promise.all(PROVIDERS.map(async p => {
       if (!k[p]) { models[p] = []; notes[p] = 'キー未登録'; return; }
@@ -372,7 +373,7 @@ function refreshModels() {
       catch (e) { models[p] = old[p] || []; notes[p] = `取得失敗: ${e.message}` + (models[p].length ? '（前回の一覧を表示中）' : ''); }
     }));
     const at = Math.floor(now());
-    await kvSet('models', models); await kvSet('notes', notes); await kvSet('models_at', at);
+    await stateOperation(async () => { await kvSet('models', models); await kvSet('notes', notes); await kvSet('models_at', at); });
     window.dispatchEvent(new CustomEvent('kurabe-models'));
     return {models, notes, models_at: at};
   })().finally(() => { refreshing = null; }));
@@ -1082,7 +1083,10 @@ function cancelRemoteBatch(p, key, remote) {
   try { const q = batchCancelRequest(p, key, remote); realFetch(q.url, {method: 'POST', headers: q.headers}).catch(() => {}); } catch {}
 }
 async function createBatch(body) {
-  const ks = keys(), groups = new Map(), skipped = [];
+  // 各社への送信の間は保存用のロックを握らない（他のタブや操作を待たせないため）。記録の読み書きのときだけロックを取る
+  const groups = new Map(), skipped = [];
+  const ks = await stateOperation(async () => {
+  const ks = keys();
   for (const it of body.items || []) {
     if (!BATCH_PROVIDERS.includes(it.provider)) { skipped.push({key: it.key, reason: BATCH_SKIP[it.provider] || 'バッチに対応していません'}); continue; }
     if (!ks[it.provider]) { skipped.push({key: it.key, reason: 'APIキーが登録されていません'}); continue; }
@@ -1093,21 +1097,27 @@ async function createBatch(body) {
     const g = groups.get(gk);
     g.push({key: it.key, cid: safeId(`k${g.length}_${it.key}`), headers: req.headers, body: b, notes, model: it.model});
   }
+  return ks;
+  });
   const jobs = [], c = httpClient();
   for (const [gk, reqs] of groups) {
     const [prov, model] = gk.split('|');
     const items = reqs.map(x => ({key: x.key, cid: x.cid, model: x.model, notes: x.notes}));
     let remote = null, status = 'pending', note = '';
     // 先に記録を残してから送る（送信後に保存できず、課金されるバッチの記録がなくなるのを防ぐ）
-    const b = {id: newId(), run_id: body.run_id, kind: body.kind || 'answer', provider: prov, model, remote: null, status: 'pending', items, results: {}, note: '送信中', created: now(), updated: now(), applied: 0};
-    try { await putBatch(b); }
+    const b = {id: 0, run_id: body.run_id, kind: body.kind || 'answer', provider: prov, model, remote: null, status: 'pending', items, results: {}, note: '送信中', created: now(), updated: now(), applied: 0};
+    try { await stateOperation(() => { b.id = newId(); return putBatch(b); }); }
     catch (e) { for (const x of items) skipped.push({key: x.key, reason: 'この端末に記録を保存できないため、バッチでは送信しませんでした'}); continue; }
     try { remote = await submitGroup(c, prov, ks[prov], model, reqs); }
     catch (e) { status = 'error'; note = `バッチの送信に失敗しました: ${e.message}`; }
     Object.assign(b, {remote, status, note, updated: now()});
-    let saved = false;
-    for (let i = 0; i < 3 && !saved; i++) { try { await putBatch(b); saved = true; } catch (e) { await sleep(300); } }
-    if (!saved && remote) {
+    let saved = false, gone = false;
+    // 送信中に、ほかのタブでこの履歴が削除されていたら記録を戻さない
+    for (let i = 0; i < 3 && !saved && !gone; i++) { try { await stateOperation(async () => { const cur = BATCHES.get(b.id); if (cur && cur.deleted) { gone = true; return; } await putBatch(b); }); saved = !gone; } catch (e) { await sleep(300); } }
+    if (gone) {
+      if (remote) cancelRemoteBatch(prov, ks[prov], remote);
+      status = 'error'; note = '送信中に履歴が削除されたため、バッチの取り消しを要求しました';
+    } else if (!saved && remote) {
       cancelRemoteBatch(prov, ks[prov], remote);
       status = 'error'; note = `バッチは送信されましたが、この端末に記録を保存できませんでした。API側の取り消しを要求しましたが、結果は確認できていません。各社の管理画面で確認してください（バッチID: ${remote}）`;
     }
@@ -1346,16 +1356,20 @@ async function listBatches(q) {
   return {batches: out};
 }
 async function cancelBatch(id) {
-  const b=BATCHES.has(id)?clone(BATCHES.get(id)):null;
+  // API側への取り消し要求の間は保存用のロックを握らない
+  const {b, key} = await stateOperation(() => { const b = BATCHES.has(id) ? clone(BATCHES.get(id)) : null; return {b, key: b ? keys()[b.provider] : null}; });
   if (!b) throw httpErr(404, 'not found');
-  const key=keys()[b.provider];if(b.status==='pending'&&(!key||!b.remote))throw httpErr(409,'取り消しに必要なキーまたは実行IDがありません');
+  if(b.status==='pending'&&(!key||!b.remote))throw httpErr(409,'取り消しに必要なキーまたは実行IDがありません');
   if (b.status === 'pending' && key && b.remote) {
     const url = {openai: `${BASE.openai}/v1/batches/${b.remote}/cancel`, anthropic: `${BASE.anthropic}/v1/messages/batches/${b.remote}/cancel`,
       gemini: `${BASE.gemini}/v1beta/${b.remote}:cancel`, mistral: `${BASE.mistral}/v1/batch/jobs/${b.remote}/cancel`}[b.provider];
     const h = {openai: {Authorization: `Bearer ${key}`}, anthropic: ANTH_H(key), gemini: {'x-goog-api-key': key}, mistral: {Authorization: `Bearer ${key}`}}[b.provider];
     let response;try{response=await realFetch(url,{method:'POST',headers:h});}catch{throw httpErr(502,'取り消しを確認できません。処理と課金が続いている可能性があります。');}if(!response.ok)throw httpErr(502,'API側の取り消しに失敗しました。管理画面でも確認してください。');
   }
-  if(b.status!=='pending')return {ok:true};b.cancelRequested=true;b.note='取り消し要求を受け付けました。API側の終了確認までは処理中です。既に使った分は課金される場合があります。';b.updated=now();await putBatch(b);return {ok:true,pending:true};
+  if(b.status!=='pending')return {ok:true};
+  // 最新の記録を読み直してから書く（要求の間に他のタブで完了・削除になっていたら上書きしない）
+  return stateOperation(async()=>{const cur=BATCHES.has(id)?clone(BATCHES.get(id)):null;if(!cur||cur.deleted||cur.status!=='pending')return {ok:true};
+    cur.cancelRequested=true;cur.note='取り消し要求を受け付けました。API側の終了確認までは処理中です。既に使った分は課金される場合があります。';cur.updated=now();await putBatch(cur);return {ok:true,pending:true};});
 }
 
 // ---------- 質問のジャンル ----------
@@ -1419,10 +1433,16 @@ async function saveJudge(id, body) {
   return {ok: true};
 }
 async function deleteRun(id){
- const jobs=liveBatches().filter(b=>b.run_id===id),can=job=>job.status==='pending'&&!!keys()[job.provider]&&!!job.remote;for(const job of jobs)if(can(job)&&!job.cancelRequested)await cancelBatch(job.id);
- if(jobs.some(can))throw httpErr(409,'取り消し要求中です。API側の終了確認後に履歴を削除してください。');
- await putRun({id,deleted:true});for(const job of jobs)await putBatch({id:job.id,deleted:true});
+ // API側への取り消し要求の間は保存用のロックを握らない。削除するときに、最新の記録で確かめ直す
+ const can=(job,ks)=>job.status==='pending'&&!!ks[job.provider]&&!!job.remote;
+ const first=await stateOperation(()=>({jobs:liveBatches().filter(b=>b.run_id===id),ks:keys()}));
+ for(const job of first.jobs)if(can(job,first.ks)&&!job.cancelRequested)await cancelBatch(job.id);
+ return stateOperation(async()=>{
+  const jobs=liveBatches().filter(b=>b.run_id===id),ks=keys();
+  if(jobs.some(job=>can(job,ks)))throw httpErr(409,'取り消し要求中です。API側の終了確認後に履歴を削除してください。');
+  await putRun({id,deleted:true});for(const job of jobs)await putBatch({id:job.id,deleted:true});
   return {deleted: id};
+ });
 }
 
 // ---------- 採点の蓄積と傾向 ----------
@@ -1617,12 +1637,14 @@ const Sync = (() => {
   }
   async function once() {
     const flags = {runs: [], batches: false, settings: false, keys: false, keyFail: false};
+    // GitHubとの通信の間は保存用のロックを握らない（同期中も、ほかのタブや保存を待たせないため）。記録の読み書きのときだけロックを取る
     const c = cfg();
-    let repo = kvGet('sync_repo', null);
+    const sameCfg = () => { const n = cfg(); return !!n && n.repo === c.repo && n.token === c.token; };
+    let repo = null;
     {
       const info = await gh('GET', '');
       repo = {name: c.repo, branch: info.default_branch || 'main', private: !!info.private};
-      await kvSet('sync_repo', repo);
+      await stateOperation(() => kvSet('sync_repo', repo));
     }
     if (!repo.private) throw new Error('このリポジトリは公開されています。履歴やキーが見えてしまうため、非公開（Private）のリポジトリを指定してください');
     let head = null;
@@ -1637,33 +1659,47 @@ const Sync = (() => {
     const tree = await gh('GET', `/git/trees/${commit.tree.sha}?recursive=1`);
     const remote = {};
     for (const e of tree.tree || []) if (e.type === 'blob' && /^(runs\/|batches\/|settings\.json$|keys\.json$)/.test(e.path)) remote[e.path] = e.sha;
-    const synced = kvGet('sync_shas', {});
-    // 取り込み
-    const changed=Object.keys(remote).filter(p=>p==='keys.json'||remote[p] !== (synced[p]||{}).sha);
+    const known = await stateOperation(() => kvGet('sync_shas', {}));
+    // 取り込み（ダウンロードと形式の確認はロックの外で行う）
+    const changed=Object.keys(remote).filter(p=>p==='keys.json'||remote[p] !== (known[p]||{}).sha);
+    const got=[];
     for(const p of changed){
         const blob = await gh('GET', `/git/blobs/${remote[p]}`);
         let data;try{data=JSON.parse(b64dec(blob.content));if(p==='settings.json'||p==='keys.json'){if(!isObj(data))throw Error('形式が不正です');if(p==='settings.json')for(const f of SYNC_FIELDS)if(data[f]){if(!isObj(data[f]))throw Error('形式が不正です');validateSetting(f,data[f].v);}}else validateRecord(data,p.startsWith('batches/'));}catch{flags.bad=(flags.bad||0)+1;continue;}
+        got.push([p,data]);
+    }
+    // ロックを取って、最新の記録に取り込み、送り出す内容をその場で文字にして控える（あとから変わっても混ざらないように）
+    const up = await stateOperation(async () => {
+      if (!sameCfg()) throw new Error('同期の設定が変わったため、今回の同期を中断しました');
+      const synced = kvGet('sync_shas', {});
+      for (const [p, data] of got) {
         await mergeRemote(p,data,flags);if(p==='keys.json'&&flags.keyFail)continue;
         synced[p] = {sha: remote[p], h: await hashOf(data)};
-    }
-    await kvSet('sync_shas', synced);
-    // 送り出し（内容が前回同期したときと違うものだけ）
-    const files = await localFiles();
-    if (flags.keyFail) delete files['keys.json'];   // 合言葉が違う端末からは、キーを上書きしない
-    const up = [];
-    for (const [p, data] of Object.entries(files)) {
-      const h = await hashOf(data);
-      if (!remote[p] || (synced[p] || {}).h !== h) up.push([p, data, h]);
-    }
+      }
+      await kvSet('sync_shas', synced);
+      // 送り出し（内容が前回同期したときと違うものだけ）
+      const files = await localFiles();
+      if (flags.keyFail) delete files['keys.json'];   // 合言葉が違う端末からは、キーを上書きしない
+      const up = [];
+      for (const [p, data] of Object.entries(files)) {
+        const h = await hashOf(data);
+        if (!remote[p] || (synced[p] || {}).h !== h) up.push([p, JSON.stringify(data), h]);
+      }
+      return up;
+    });
     if (up.length) {
-      const nt = await gh('POST', '/git/trees', {base_tree: commit.tree.sha, tree: up.map(([p, d]) => ({path: p, mode: '100644', type: 'blob', content: JSON.stringify(d)}))});
+      const nt = await gh('POST', '/git/trees', {base_tree: commit.tree.sha, tree: up.map(([p, d]) => ({path: p, mode: '100644', type: 'blob', content: d}))});
       const nc = await gh('POST', '/git/commits', {message: `同期 ${new Date().toISOString()}（${up.length}件）`, tree: nt.sha, parents: [head]});
       try { await gh('PATCH', `/git/refs/heads/${repo.branch}`, {sha: nc.sha, force: false}); }
       catch (e) { if (e.status === 422 || e.status === 409) { again = true; return flags; } throw e; }
       const t2 = await gh('GET', `/git/trees/${nt.sha}?recursive=1`);
       const m = Object.fromEntries((t2.tree || []).map(e => [e.path, e.sha]));
-      for (const [p, , h] of up) if (m[p]) synced[p] = {sha: m[p], h};
-      await kvSet('sync_shas', synced);
+      await stateOperation(async () => {
+        if (!sameCfg()) return;
+        const synced = kvGet('sync_shas', {});
+        for (const [p, , h] of up) if (m[p]) synced[p] = {sha: m[p], h};
+        await kvSet('sync_shas', synced);
+      });
     }
     flags.pushed = up.length;
     return flags;
@@ -1681,7 +1717,7 @@ const Sync = (() => {
       try {
         for (let i = 0; i < 4; i++) {
           again = false;
-          const f=await stateOperation(once);
+          const f=await once();
           flags = {...flags, ...f, runs: flags.runs.concat(f.runs || [])};
           if (!again) break;
         }
@@ -1781,6 +1817,9 @@ window.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input.url;
   if (!/^\/api\//.test(url)) return realFetch(input, init);
   try {
+    // 各社との通信をはさむ操作は、全体ではロックを取らない（それぞれの中で、記録の読み書きのときだけロックを取る）
+    const M=(init.method||'GET').toUpperCase();
+    if ((M==='POST'&&/^\/api\/(batch|models\/refresh)(\?|$)/.test(url))||(M==='DELETE'&&/^\/api\/(batch|runs)\/\d+(\?|$)/.test(url))) { const o=await handle(M,url,init.body,init.signal); return o instanceof Response ? o : jsonResp(o); }
     if ((init.method||'GET').toUpperCase()==='GET' && /^\/api\/batch\?(.*&)?check=1(&|$)/.test(url)) await pollBatches(false);
     const out=await stateOperation(()=>handle((init.method||'GET').toUpperCase(),url,init.body,init.signal));
     return out instanceof Response ? out : jsonResp(out);

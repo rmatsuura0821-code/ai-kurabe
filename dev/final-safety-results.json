@@ -1,6 +1,6 @@
 {
-  "source_commit": "70e7c67aff96700d5409c729ecd546c7d955cc2a",
-  "status": "complete",
+  "source_commit": "91e071698854cf9db2fb45537e4df6840cd95ee4",
+  "status": "tests_passed_publication_pending",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,34 +22,7 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "28028696648909f5f657b7f843f6e80ca67dc2c96ad98e872597b3f061f36a3a",
-        "checkout_sha256": "28028696648909f5f657b7f843f6e80ca67dc2c96ad98e872597b3f061f36a3a"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "39be8396c94179d6f569be6546f5d04cb8b1c23e0bdd748a4a81e5828cb20e31",
-        "checkout_sha256": "39be8396c94179d6f569be6546f5d04cb8b1c23e0bdd748a4a81e5828cb20e31"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "15dbb452730b71852e03bc44b57c055bd99b79ec23efb23d803cab8284d67208",
-        "checkout_sha256": "15dbb452730b71852e03bc44b57c055bd99b79ec23efb23d803cab8284d67208"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
@@ -57,6 +30,11 @@
     "Browser suite blocks CDN scripts and tests the fallback renderer"
   ],
   "extra_regressions": {
+    "lock-network": {
+      "passed": 22,
+      "failed": 0,
+      "expected": 22
+    },
     "cheap-preset": {
       "passed": 6,
       "failed": 0,
@@ -91,6 +69,58 @@
       "passed": 7,
       "failed": 0,
       "expected": 7
+    }
+  },
+  "lock_network": {
+    "chromium": {
+      "provider_delay_ms": 2000,
+      "other_tab_wait_ms": {
+        "batch_send": 2,
+        "batch_cancel": 2,
+        "model_refresh": 2,
+        "sync": 3
+      },
+      "no_self_wait": true,
+      "records_saved": true
+    },
+    "webkit": {
+      "provider_delay_ms": 2000,
+      "other_tab_wait_ms": {
+        "batch_send": 3,
+        "batch_cancel": 2,
+        "model_refresh": 2,
+        "sync": 3
+      },
+      "no_self_wait": true,
+      "records_saved": true
+    }
+  },
+  "judge_batch_fallback": {
+    "chromium": {
+      "batch_requests": 1,
+      "immediate_requests": 1,
+      "scored": true,
+      "fallback_note": true
+    },
+    "webkit": {
+      "batch_requests": 1,
+      "immediate_requests": 1,
+      "scored": true,
+      "fallback_note": true
+    }
+  },
+  "lock_wait": {
+    "chromium": {
+      "provider_delay_ms": 3000,
+      "other_tab_wait_ms": 2,
+      "batch_check_ms": 3412,
+      "status_saved": true
+    },
+    "webkit": {
+      "provider_delay_ms": 3000,
+      "other_tab_wait_ms": 2,
+      "batch_check_ms": 3414,
+      "status_saved": true
     }
   },
   "image_block": {
@@ -153,20 +183,6 @@
       "failed_retry_not_repeated": true
     }
   },
-  "lock_wait": {
-    "chromium": {
-      "provider_delay_ms": 3000,
-      "other_tab_wait_ms": 1,
-      "batch_check_ms": 3410,
-      "status_saved": true
-    },
-    "webkit": {
-      "provider_delay_ms": 3000,
-      "other_tab_wait_ms": 2,
-      "batch_check_ms": 3411,
-      "status_saved": true
-    }
-  },
   "history_paging": {
     "chromium": {
       "rows": [
@@ -193,33 +209,11 @@
       ]
     }
   },
-  "judge_batch_fallback": {
-    "chromium": {
-      "batch_requests": 1,
-      "immediate_requests": 1,
-      "scored": true,
-      "fallback_note": true
-    },
-    "webkit": {
-      "batch_requests": 1,
-      "immediate_requests": 1,
-      "scored": true,
-      "fallback_note": true
-    }
-  },
-  "additional_candidate": "Images in answers are not loaded from other sites; notes survive the automatic judge retry and record the page and network state at the cut",
+  "additional_candidate": "Sending or cancelling a batch, deleting a history, refreshing the model lists and syncing no longer hold the state lock during network requests",
   "candidate_files_sha256": {
-    "index.html": "28028696648909f5f657b7f843f6e80ca67dc2c96ad98e872597b3f061f36a3a",
+    "index.html": "a380a7ec68dda41d8e317330a265df87387236a3712451649039594b0bfb69b1",
     "app.js": "39be8396c94179d6f569be6546f5d04cb8b1c23e0bdd748a4a81e5828cb20e31",
-    "backend.js": "15dbb452730b71852e03bc44b57c055bd99b79ec23efb23d803cab8284d67208",
+    "backend.js": "dac050da6a25c8107d2b5acdb961192782a46c69e215f355b552bfb226b1274e",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "4170b9c64f6c3bb4c9ad1a7c82f121c6d40c2574",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
-    }
   }
 }
