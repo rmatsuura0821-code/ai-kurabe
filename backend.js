@@ -117,6 +117,9 @@ async function putBatch(b, local = true) {
   if (local) Sync.soon();
 }
 const liveRuns = () => [...RUNS.values()].filter(r => !r.deleted);
+// 壊れた記録（回答の一覧に空の値が混ざる等）が1件あっても、一覧や集計の全体を止めない
+const okRows = r => Array.isArray(r && r.results) ? r.results.filter(isObj) : [];
+const okJudge = J => isObj(J) && Array.isArray(J.answers) && J.answers.every(isObj) && Array.isArray(J.judges) && J.judges.every(j => isObj(j) && (j.scores == null || isObj(j.scores))) ? J : null;
 const liveBatches=()=>[...BATCHES.values()].filter(b=>!b.deleted).map(clone);
 const stateBus=typeof BroadcastChannel==='function'?new BroadcastChannel('ai-kurabe-state'):null;
 if(stateBus)stateBus.onmessage=()=>window.dispatchEvent(new CustomEvent('kurabe-storage'));
@@ -1368,7 +1371,7 @@ const GENRE_WORDS = [
   ['調べもの・最新情報', /最新|ニュース|いつ|誰が|とは|について|調べて|現在|今年|価格|株価|比較|違い|歴史|発表|リリース/i],
 ];
 function classify(prompt) {
-  const t = (prompt || '').toLowerCase();
+  const t = (typeof prompt === 'string' ? prompt : '').toLowerCase();
   for (const [g, re] of GENRE_WORDS) if (re.test(t)) return g;
   return 'その他';
 }
@@ -1385,9 +1388,9 @@ function listRuns(q) {
   const n = Math.floor(Number(q && q.get('limit')));
   const limit = Number.isFinite(n) && n >= 1 ? Math.min(n, 100000) : 100;
   return liveRuns().sort((a, b) => b.at - a.at).slice(0, limit).map(r => ({
-    id: r.id, prompt: r.prompt, at: r.at, count: (r.results || []).length,
-    genre: (r.extra || {}).genre || classify(r.prompt),
-    turns: Math.max(1, ...(r.results || []).map(x => 1 + ((x.follow || []).length))),
+    id: r.id, prompt: typeof r.prompt === 'string' ? r.prompt : '', at: r.at, count: (Array.isArray(r.results) ? r.results : []).filter(x => x && typeof x === 'object').length,
+    genre: (r.extra && typeof r.extra === 'object' ? r.extra : {}).genre || classify(r.prompt),
+    turns: Math.max(1, ...(Array.isArray(r.results) ? r.results : []).filter(x => x && typeof x === 'object').map(x => 1 + (Array.isArray(x.follow) ? x.follow.length : 0))),
   }));
 }
 function getRun(id) {
@@ -1395,7 +1398,7 @@ function getRun(id) {
   if (!r || r.deleted) throw httpErr(404, 'not found');
   const ex = {...(r.extra || {})};
   if (!('genre' in ex)) ex.genre = classify(r.prompt);
-  return {id: r.id, prompt: r.prompt, at: r.at, results: r.results || [], judge: r.judge || null, extra: ex};
+  return {id: r.id, prompt: typeof r.prompt === 'string' ? r.prompt : '', at: r.at, results: okRows(r), judge: okJudge(r.judge), extra: ex};
 }
 async function saveRunData(id, body) {
   const r=RUNS.has(id)?clone(RUNS.get(id)):null;
@@ -1436,9 +1439,9 @@ function statsCore(days = 0, mode = 'all', genre = '') {
     if (run.at < since) continue;
     const gRun = (run.extra || {}).genre || classify(run.prompt);
     if (genre && gRun !== genre) continue;
-    const results = run.results || [], J = run.judge || {};
+    const results = okRows(run), J = okJudge(run.judge) || {};
     const answers = J.answers || [];
-    const jl = (J.judges || []).filter(j => j.scores && Object.keys(j.scores).length);
+    const jl = (J.judges || []).filter(j => isObj(j.scores) && Object.keys(j.scores).length);
     if (!answers.length || !jl.length) continue;
     const used = new Set(), info = [];
     for (const a of answers) {
