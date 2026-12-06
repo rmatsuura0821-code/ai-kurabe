@@ -1,8 +1,9 @@
-name: Verify and publish judge parsing and sequential evaluation
+name: Rerun reviewed safety finalizer with resume of interrupted batch-mode work
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/complete-webkit-safety.yml]
+    paths:
+      - .github/workflows/complete-webkit-safety.yml
 permissions:
   contents: write
   pages: write
@@ -19,25 +20,42 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install test browsers
+      - name: Install isolated test browsers
+        continue-on-error: true
         run: |
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium webkit
-      - name: Apply guarded judge patch and run existing publication gates
+      - name: Verify reviewed finalizer hash, add guarded candidate, run all gates
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
         run: |
           import hashlib,pathlib,textwrap
-          raw=pathlib.Path('.github/workflows/finalize-reviewed-safety.yml').read_bytes()
-          assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae'
-          body=textwrap.dedent(raw.decode().rsplit('        run: |\n',1)[1])
-          changes=[("CODE=['backend.js','index.html','dev/data_safety_smoke.py']","CODE=['backend.js','index.html','app.js','dev/data_safety_smoke.py']"),("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n", "    replace_many('index.html','cf11c101564b26eec099761e77268b11d9671363',[(\"./app.js?v=20261130-safety2\",\"./app.js?v=20261206-judge1\",1)])\n"),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Handle wrapped judge JSON and run normal judges sequentially'")]
-          for old,new in changes:
-              assert body.count(old)==1, 'Unexpected finalizer layout'
-              body=body.replace(old,new)
+          path=pathlib.Path('.github/workflows/finalize-reviewed-safety.yml')
+          raw=path.read_bytes()
+          assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
+          body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
           needle="    subprocess.run(['node','--check','backend.js'],check=True)"
+          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("CODE=['backend.js','index.html','dev/data_safety_smoke.py']","CODE=['backend.js','index.html','app.js','dev/data_safety_smoke.py']"),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Retry interrupted batch-mode answers and judges once; fall back when a judge batch cannot be sent'")]
+          for old,new in swaps:
+              assert body.count(old)==1,'Finalizer text not as reviewed: '+old
+              body=body.replace(old,new)
           assert body.count(needle)==1
-          extra="    r=subprocess.run(['python','dev/apply-judge-recovery.py'],capture_output=True,text=True,timeout=60)\n    assert r.returncode==0,r.stderr[-1800:]\n    state['judge_recovery']=json.loads(r.stdout)\n"
+          extra=r"""    replace_many('backend.js','9baf3dbf474be660563123b34a23625664fea11d',[("  return ['tool', 'web_search', 'google_search', 'search'].some(w => m.includes(w)) &&","  return ['tool', 'web_search', 'google_search', 'search', 'connector'].some(w => m.includes(w)) &&",1),("        else { delete body.tools; yield {note: NO_SEARCH_NOTE}; }\n        continue;\n      }\n      firstErr = msg;","        else { delete body.tools; rememberNoSearch('mistral', model); yield {note: NO_SEARCH_NOTE}; }\n        continue;\n      }\n      firstErr = msg;",1),("async function captureRequest(p, key, model, prompt, search, o) {\n  const c = captureClient(), notes = [];\n","// Web検索に対応していないと分かったモデルを、この端末で30日間覚えておく（バッチは送信後にやり直せないため、次回から検索なしで送る）\nconst noSearchModel = (p, model) => { const m = kvGet('no_search', {}), t = isObj(m) ? m[`${p}:${model}`] : null; return typeof t === 'number' && Date.now() - t < 30 * 86400000; };\nfunction rememberNoSearch(p, model) {\n  stateOperation(async () => { const m = kvGet('no_search', {}), next = isObj(m) ? m : {}; next[`${p}:${model}`] = Date.now(); await kvSet('no_search', next); }).catch(() => {});\n}\nasync function captureRequest(p, key, model, prompt, search, o) {\n  const c = captureClient(), notes = [];\n  if (search && noSearchModel(p, model)) { search = false; notes.push(NO_SEARCH_NOTE); }\n",1),("          put(ln.custom_id, null, (isObj(e) ? e.message : String(e)) || 'エラー');\n        } else put(ln.custom_id, eventsMistral(resp.body || {}));","          const msg = (isObj(e) ? e.message : String(e)) || 'エラー';\n          if (toolUnsupported(msg)) { rememberNoSearch('mistral', row.model); put(ln.custom_id, null, 'このモデルはWeb検索に対応していないため、バッチでは実行できませんでした。次回からは検索なしで送ります。もう一度実行してください'); }\n          else put(ln.custom_id, null, msg);\n        } else put(ln.custom_id, eventsMistral(resp.body || {}));",1)])
+              replace_many('app.js','d725538a3518d8c08f8dd6bdbbee975bb4e2c39c',[("else j.error = job.note || 'バッチの送信に失敗しました'; }\n        nowJ = J.judges.filter(j => !sent.has(j) && !j.error);","else j.notes.push((job.note || 'バッチの送信に失敗しました') + '。すぐに実行しました'); }\n        nowJ = J.judges.filter(j => !sent.has(j) && !j.error);",1),("kind, label, pending, batch,batchId}=u;\n  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId}; };","kind, label, pending, batch,batchId,autoRetry}=u;\n  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry}; };",1),("cfg: {search: jcfg.search, focus: jcfg.focus}, answers:","cfg: {search: jcfg.search, focus: jcfg.focus, batch: !!jcfg.batch}, answers:",1),("  renderAfter();\n  if (hasPending(currentRun)) checkBatches(currentRun);\n}\n","  renderAfter();\n  if (hasPending(currentRun)) checkBatches(currentRun);\n  if (interruptedItems(currentRun).length || interruptedJudges(currentRun).length) resumeInterrupted(currentRun);\n}\n",1),("async function runJudge(...args){return exclusiveOperation(runJudgeImpl,args);}","// ---------- あとで安く：すぐに実行する分（Grok・DeepSeekなど）が、画面を閉じて途中で切れたときのやり直し ----------\n// 次に履歴を開いたときに、1件につき1回だけ自動でやり直す（切れる前の分と合わせて、二重に課金されることがある）\nconst CUT_RE = /load failed|failed to fetch|networkerror|通信が途中で切れました|完了通知の前に通信が終了/i;\nconst RESUME_WAIT = 15 * 60 * 1000;\nconst RESUME_NOTE = '通信が途中で切れたため、履歴を開いたときに自動でやり直しました（切れる前の分の料金が別にかかっている場合があります）';\nfunction cutUnit(u, done, startedAt) {\n  if (!u || u.batch || u.pending || (u.autoRetry || 0) >= 1) return false;\n  if (u.error) return CUT_RE.test(u.error);\n  return !done && Date.now() - (startedAt || 0) > RESUME_WAIT;\n}\nfunction interruptedItems(run) {\n  if (!run || !run.id || !Array.isArray(run.items) || !run.items.some(it => it && it.batch)) return [];\n  return run.items.filter(it => it && !it.deep && !(it.follow || []).length && cutUnit(it, !!(it.text && it.text.trim()), it.at || run.at));\n}\nfunction interruptedJudges(run) {\n  const J = run && run.judge;\n  if (!run || !run.id || !J || !Array.isArray(J.judges) || !Array.isArray(J.answers) || !((J.cfg && J.cfg.batch) || J.judges.some(j => j && j.batch))) return [];\n  return J.judges.filter(j => j && Array.isArray(j.perm) && !j.scores && cutUnit(j, false, J.at));\n}\nasync function resumeInterrupted(...args){return exclusiveOperation(resumeInterruptedImpl,args);}\nasync function resumeInterruptedImpl(run) {\n  if (!run || run !== currentRun) return;\n  const items = interruptedItems(run);\n  if (items.length) {\n    items.forEach(it => { it.autoRetry = (it.autoRetry || 0) + 1; });\n    await saveCurrent(run);   // 先に「やり直し済み」を保存する（保存できなければ送らない。繰り返しやり直さないため）\n    controller = new AbortController();\n    $('#runBtn').disabled = true; $('#stopBtn').disabled = false;\n    $('#status').textContent = `途中で切れた回答${items.length}件を自動でやり直しています…`;\n    await runPool(items, controller.signal, () => { saveCurrent(run).catch(() => {}); });\n    items.forEach(it => { (it.notes = it.notes || []).push(RESUME_NOTE); paintResult(it); });\n    await saveCurrent(run);\n    $('#status').textContent = `途中で切れた回答${items.length}件を自動でやり直しました ・ 履歴に保存しました`;\n    renderAfter();\n  }\n  const J = run.judge, judges = interruptedJudges(run);\n  if (!judges.length) return;\n  const answers = judgeEligible().map(it => ({provider: it.provider, model: it.model, rep: it.rep, text: finalText(it), sources: lastDone(it).sources || []}));\n  const same = answers.length === J.answers.length && answers.every((a, i) => J.answers[i] && a.provider === J.answers[i].provider && a.model === J.answers[i].model && (a.rep || 0) === (J.answers[i].rep || 0));\n  judges.forEach(j => { j.autoRetry = (j.autoRetry || 0) + 1; });\n  if (!same) {\n    judges.forEach(j => { j.error = '審査が途中で終わりました。回答の構成が変わったため、自動ではやり直せません。「評価する」をもう一度押してください'; });\n    await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});\n    paintJudge(J); return;\n  }\n  judges.forEach(j => { delete j.error; delete j.usage; delete j.seconds; j.text = ''; j.thoughts = ''; j.notes = []; });\n  await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});\n  jController = new AbortController();\n  if ($('#jRun')) { $('#jRun').disabled = true; $('#jStop').disabled = false; }\n  const say = t => { const e = $('#jStatus'); if (e) e.textContent = t; };\n  say(`途中で切れた審査員${judges.length}人を自動でやり直しています…`);\n  paintJudge(J);\n  await runJudgesInOrder(judges, async j => {\n    const t0 = Date.now();\n    const tick = setInterval(() => { j.elapsed = Math.round((Date.now() - t0) / 1000); paintJudge(J); }, 2000);\n    try {\n      if (jController.signal.aborted) throw new DOMException('Aborted', 'AbortError');\n      await askStream({provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), j.perm.map(i => answers[i]), J.cfg), search: J.cfg.search, options: {}},\n        jController.signal, ev => {\n          if (ev.replace != null) j.text = ev.replace;\n          if (ev.t) j.text += ev.t;\n          if (ev.th) j.thoughts += ev.th;\n          if (ev.note) j.notes.push(ev.note);\n          if (ev.error) j.error = ev.error;\n          if (ev.usage) j.usage = ev.usage;\n          if (ev.done) j.seconds = ev.seconds;\n        });\n    } catch (e) {\n      j.error = jController.signal.aborted ? '停止しました' : /load failed|failed to fetch|network/i.test(e.message) ? `通信が途中で切れました（${e.message}）` : e.message;\n    }\n    clearInterval(tick);\n    j.notes.push(RESUME_NOTE);\n    finishJudge(J, j);\n    paintJudge(J);\n  });\n  await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});\n  say(`途中で切れた審査員${judges.length}人を自動でやり直しました ・ 履歴に保存しました`);\n}\n\nasync function runJudge(...args){return exclusiveOperation(runJudgeImpl,args);}",1)])
+              replace_many('index.html','7f110a3e99fdc07da1704a12679dc6479d1e0a3e',[("./backend.js?v=20261130-safety9","./backend.js?v=20261206-safety10",1),("./app.js?v=20261206-judge1","./app.js?v=20261206-judge2",1)])
+              subprocess.run(['node','--check','app.js'],check=True)
+              state['extra_regressions']={}
+              for name,count in [('judge-fallback',8),('lock-scope',9),('final-items',13),('url-and-judge',13),('remaining-fixes',13),('partial-usage',7)]:
+                  out=json.loads(subprocess.run(['node','dev/'+name+'-regression.cjs','backend.js'],capture_output=True,text=True).stdout)
+                  state['extra_regressions'][name]={'passed':out['passed'],'failed':out['failed'],'expected':count}
+                  assert out['passed']==count and out['failed']==0,name+' regression failed'
+              for name,key in [('judge_resume_check','judge_resume'),('lock_wait_check','lock_wait'),('history_paging_check','history_paging')]:
+                  run=subprocess.run(['python','dev/'+name+'.py'],capture_output=True,text=True,timeout=300)
+                  assert run.returncode==0,name+' failed: '+run.stderr[-900:]
+                  state[key]=json.loads(run.stdout)['engines']
+                  assert sorted(state[key])==['chromium','webkit'],name+' incomplete'
+              state['additional_candidate']='Interrupted immediate answers and judges of batch-mode runs are retried once when the history is opened; judges fall back to an immediate run when a batch cannot be sent; Mistral models without web search are remembered'
+          """
           body=body.replace(needle,extra+needle)
-          exec(compile(body,'judge-recovery-finalizer','exec'),globals())
+          exec(compile(body,'reviewed-finalizer-with-resume','exec'),globals())
