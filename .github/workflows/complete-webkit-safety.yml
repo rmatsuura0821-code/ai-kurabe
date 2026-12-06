@@ -1,9 +1,8 @@
-name: Rerun reviewed safety finalizer with batch checks outside the state lock
+name: Verify and publish judge parsing and sequential evaluation
 on:
   push:
     branches: [main]
-    paths:
-      - .github/workflows/complete-webkit-safety.yml
+    paths: [.github/workflows/complete-webkit-safety.yml]
 permissions:
   contents: write
   pages: write
@@ -20,40 +19,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install isolated test browsers
-        continue-on-error: true
+      - name: Install test browsers
         run: |
           python -m pip install playwright==1.51.0
           python -m playwright install --with-deps chromium webkit
-      - name: Verify reviewed finalizer hash, add guarded candidate, run all gates
+      - name: Apply guarded judge patch and run existing publication gates
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
         run: |
           import hashlib,pathlib,textwrap
-          path=pathlib.Path('.github/workflows/finalize-reviewed-safety.yml')
-          raw=path.read_bytes()
-          assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
-          body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
-          needle="    subprocess.run(['node','--check','backend.js'],check=True)"
-          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Check batch status without holding the state lock during provider requests'")]
-          for old,new in swaps:
-              assert body.count(old)==1,'Finalizer text not as reviewed: '+old
+          raw=pathlib.Path('.github/workflows/finalize-reviewed-safety.yml').read_bytes()
+          assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae'
+          body=textwrap.dedent(raw.decode().rsplit('        run: |\n',1)[1])
+          changes=[("CODE=['backend.js','index.html','dev/data_safety_smoke.py']","CODE=['backend.js','index.html','app.js','dev/data_safety_smoke.py']"),("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n", "    replace_many('index.html','cf11c101564b26eec099761e77268b11d9671363',[(\"./app.js?v=20261130-safety2\",\"./app.js?v=20261206-judge1\",1)])\n"),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Handle wrapped judge JSON and run normal judges sequentially'")]
+          for old,new in changes:
+              assert body.count(old)==1, 'Unexpected finalizer layout'
               body=body.replace(old,new)
+          needle="    subprocess.run(['node','--check','backend.js'],check=True)"
           assert body.count(needle)==1
-          extra=r"""    replace_many('backend.js','62b075b5ffee80ad23317bbc36b78337cad904c1',[("async function checkBatch(c, row) {\n","async function checkBatch(c, row, persist = r => putBatch(r)) {\n",1),("  const save = async kw => { Object.assign(row, kw, {updated: now()}); await putBatch(row); };\n","  const save = async kw => { Object.assign(row, kw, {updated: now()}); await persist(row, kw); };\n",1),("    const rows = liveBatches().filter(b => b.status === 'pending');\n    const c = httpClient();\n    for (const row of rows) {\n      try { await checkBatch(c, row); }\n      catch (e) { row.note = `確認に失敗（あとで再試行します）: ${e.message}`.slice(0, 300); row.updated = now(); await putBatch(row, false); }\n    }\n","    // 通信の間は保存用のロックを握らない（他のタブや操作を待たせないため）。記録の読み書きのときだけロックを取る\n    const rows = await stateOperation(() => liveBatches().filter(b => b.status === 'pending'));\n    const c = httpClient();\n    for (const row of rows) {\n      try { await checkBatch(c, row, patchBatch); }\n      catch (e) { await patchBatch(row, {note: `確認に失敗（あとで再試行します）: ${e.message}`.slice(0, 300)}, false).catch(() => {}); }\n    }\n",1),("let lastPoll = 0, polling = null;\n","let lastPoll = 0, polling = null;\n// 最新の記録を読み直してから書く。確認中に他のタブで取り消し・削除・完了になっていたら上書きしない\nfunction patchBatch(row, kw, local = true) {\n  return stateOperation(async () => {\n    const cur = BATCHES.get(row.id);\n    if (!cur || cur.deleted || cur.status !== 'pending') return;\n    await putBatch(Object.assign(clone(cur), kw, {updated: now()}), local);\n  });\n}\n",1),("stateOperation(()=>pollBatches(true)).catch(() => {}); }, 60000);","pollBatches(true).catch(() => {}); }, 60000);",1),("  if (q.get('check') === '1') await pollBatches(false);\n","",1),("    const out=await stateOperation(()=>handle((init.method||'GET').toUpperCase(),url,init.body,init.signal));","    if ((init.method||'GET').toUpperCase()==='GET' && /^\\/api\\/batch\\?(.*&)?check=1(&|$)/.test(url)) await pollBatches(false);\n    const out=await stateOperation(()=>handle((init.method||'GET').toUpperCase(),url,init.body,init.signal));",1)])
-              replace_many('index.html','bab0f5b8144aa3a491e535f1bce9a94d650973ab',[("./backend.js?v=20261130-safety8","./backend.js?v=20261130-safety9",1)])
-              state['extra_regressions']={}
-              for name,count in [('lock-scope',9),('final-items',13),('url-and-judge',13),('remaining-fixes',13),('partial-usage',7)]:
-                  out=json.loads(subprocess.run(['node','dev/'+name+'-regression.cjs','backend.js'],capture_output=True,text=True).stdout)
-                  state['extra_regressions'][name]={'passed':out['passed'],'failed':out['failed'],'expected':count}
-                  assert out['passed']==count and out['failed']==0,name+' regression failed'
-              for name,key in [('lock_wait_check','lock_wait'),('history_paging_check','history_paging')]:
-                  run=subprocess.run(['python','dev/'+name+'.py'],capture_output=True,text=True,timeout=300)
-                  assert run.returncode==0,name+' failed: '+run.stderr[-900:]
-                  state[key]=json.loads(run.stdout)['engines']
-                  assert sorted(state[key])==['chromium','webkit'],name+' incomplete'
-              state['additional_candidate']='Batch status checks no longer hold the state lock during provider requests'
-          """
+          extra="    r=subprocess.run(['python','dev/apply-judge-recovery.py'],capture_output=True,text=True,timeout=60)\n    assert r.returncode==0,r.stderr[-1800:]\n    state['judge_recovery']=json.loads(r.stdout)\n"
           body=body.replace(needle,extra+needle)
-          exec(compile(body,'reviewed-finalizer-with-lock-scope','exec'),globals())
+          exec(compile(body,'judge-recovery-finalizer','exec'),globals())
