@@ -908,8 +908,8 @@ function askConfirm(msg, okLabel = '実行する') {
 
 // ---------- 実行 ----------
 let currentRun = null;
-const pickUnit = u => { const {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId}=u;
-  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId}; };
+const pickUnit = u => { const {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry}=u;
+  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry}; };
 const serItem = it => ({...pickUnit(it), deep: !!it.deep, follow: (it.follow || []).map(pickUnit)});
 const saveQueues=new WeakMap();
 function saveCurrent(run=currentRun){if(!run)return Promise.resolve();const next=(saveQueues.get(run)||Promise.resolve()).catch(()=>{}).then(()=>saveCurrentImpl(run));saveQueues.set(run,next);return next;}
@@ -1166,13 +1166,92 @@ async function reparseSavedJudge() {
   $('#jStatus').textContent = `${repaired}人分の保存済み採点を再解析しました（APIへの再送信なし）`;
 }
 
+// ---------- あとで安く：すぐに実行する分（Grok・DeepSeekなど）が、画面を閉じて途中で切れたときのやり直し ----------
+// 次に履歴を開いたときに、1件につき1回だけ自動でやり直す（切れる前の分と合わせて、二重に課金されることがある）
+const CUT_RE = /load failed|failed to fetch|networkerror|通信が途中で切れました|完了通知の前に通信が終了/i;
+const RESUME_WAIT = 15 * 60 * 1000;
+const RESUME_NOTE = '通信が途中で切れたため、履歴を開いたときに自動でやり直しました（切れる前の分の料金が別にかかっている場合があります）';
+function cutUnit(u, done, startedAt) {
+  if (!u || u.batch || u.pending || (u.autoRetry || 0) >= 1) return false;
+  if (u.error) return CUT_RE.test(u.error);
+  return !done && Date.now() - (startedAt || 0) > RESUME_WAIT;
+}
+function interruptedItems(run) {
+  if (!run || !run.id || !Array.isArray(run.items) || !run.items.some(it => it && it.batch)) return [];
+  return run.items.filter(it => it && !it.deep && !(it.follow || []).length && cutUnit(it, !!(it.text && it.text.trim()), it.at || run.at));
+}
+function interruptedJudges(run) {
+  const J = run && run.judge;
+  if (!run || !run.id || !J || !Array.isArray(J.judges) || !Array.isArray(J.answers) || !((J.cfg && J.cfg.batch) || J.judges.some(j => j && j.batch))) return [];
+  return J.judges.filter(j => j && Array.isArray(j.perm) && !j.scores && cutUnit(j, false, J.at));
+}
+async function resumeInterrupted(...args){return exclusiveOperation(resumeInterruptedImpl,args);}
+async function resumeInterruptedImpl(run) {
+  if (!run || run !== currentRun) return;
+  const items = interruptedItems(run);
+  if (items.length) {
+    items.forEach(it => { it.autoRetry = (it.autoRetry || 0) + 1; });
+    await saveCurrent(run);   // 先に「やり直し済み」を保存する（保存できなければ送らない。繰り返しやり直さないため）
+    controller = new AbortController();
+    $('#runBtn').disabled = true; $('#stopBtn').disabled = false;
+    $('#status').textContent = `途中で切れた回答${items.length}件を自動でやり直しています…`;
+    await runPool(items, controller.signal, () => { saveCurrent(run).catch(() => {}); });
+    items.forEach(it => { (it.notes = it.notes || []).push(RESUME_NOTE); paintResult(it); });
+    await saveCurrent(run);
+    $('#status').textContent = `途中で切れた回答${items.length}件を自動でやり直しました ・ 履歴に保存しました`;
+    renderAfter();
+  }
+  const J = run.judge, judges = interruptedJudges(run);
+  if (!judges.length) return;
+  const answers = judgeEligible().map(it => ({provider: it.provider, model: it.model, rep: it.rep, text: finalText(it), sources: lastDone(it).sources || []}));
+  const same = answers.length === J.answers.length && answers.every((a, i) => J.answers[i] && a.provider === J.answers[i].provider && a.model === J.answers[i].model && (a.rep || 0) === (J.answers[i].rep || 0));
+  judges.forEach(j => { j.autoRetry = (j.autoRetry || 0) + 1; });
+  if (!same) {
+    judges.forEach(j => { j.error = '審査が途中で終わりました。回答の構成が変わったため、自動ではやり直せません。「評価する」をもう一度押してください'; });
+    await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});
+    paintJudge(J); return;
+  }
+  judges.forEach(j => { delete j.error; delete j.usage; delete j.seconds; j.text = ''; j.thoughts = ''; j.notes = []; });
+  await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});
+  jController = new AbortController();
+  if ($('#jRun')) { $('#jRun').disabled = true; $('#jStop').disabled = false; }
+  const say = t => { const e = $('#jStatus'); if (e) e.textContent = t; };
+  say(`途中で切れた審査員${judges.length}人を自動でやり直しています…`);
+  paintJudge(J);
+  await runJudgesInOrder(judges, async j => {
+    const t0 = Date.now();
+    const tick = setInterval(() => { j.elapsed = Math.round((Date.now() - t0) / 1000); paintJudge(J); }, 2000);
+    try {
+      if (jController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      await askStream({provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), j.perm.map(i => answers[i]), J.cfg), search: J.cfg.search, options: {}},
+        jController.signal, ev => {
+          if (ev.replace != null) j.text = ev.replace;
+          if (ev.t) j.text += ev.t;
+          if (ev.th) j.thoughts += ev.th;
+          if (ev.note) j.notes.push(ev.note);
+          if (ev.error) j.error = ev.error;
+          if (ev.usage) j.usage = ev.usage;
+          if (ev.done) j.seconds = ev.seconds;
+        });
+    } catch (e) {
+      j.error = jController.signal.aborted ? '停止しました' : /load failed|failed to fetch|network/i.test(e.message) ? `通信が途中で切れました（${e.message}）` : e.message;
+    }
+    clearInterval(tick);
+    j.notes.push(RESUME_NOTE);
+    finishJudge(J, j);
+    paintJudge(J);
+  });
+  await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});
+  say(`途中で切れた審査員${judges.length}人を自動でやり直しました ・ 履歴に保存しました`);
+}
+
 async function runJudge(...args){return exclusiveOperation(runJudgeImpl,args);}
 async function runJudgeImpl() {
   const elig = judgeEligible();
   if (!jcfg.judges.length) { $('#jStatus').textContent = '審査員にするモデルを1つ以上選んでください'; return; }
   const run = currentRun;
   const answers = elig.map(it => ({provider: it.provider, model: it.model, rep: it.rep, text: finalText(it), sources: lastDone(it).sources || []}));
-  const J = {at: Date.now(), cfg: {search: jcfg.search, focus: jcfg.focus}, answers: answers.map(a => ({provider: a.provider, model: a.model, rep: a.rep})),
+  const J = {at: Date.now(), cfg: {search: jcfg.search, focus: jcfg.focus, batch: !!jcfg.batch}, answers: answers.map(a => ({provider: a.provider, model: a.model, rep: a.rep})),
     judges: jcfg.judges.map(k => { const i = k.indexOf(':'); return {provider: k.slice(0, i), model: k.slice(i + 1), perm: shuffle(answers.length), text: '', thoughts: '', notes: []}; })};
   run.judge = J;
   jController = new AbortController();
@@ -1187,7 +1266,7 @@ async function runJudgeImpl() {
         const r = await api('/api/batch', {method: 'POST', body: JSON.stringify({run_id: run.id, kind: 'judge', items: reqs.map(({j, ji}) => ({
           key: String(ji), provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), j.perm.map(i => answers[i]), J.cfg), search: J.cfg.search, options: {}}))})});
         const sent = new Set();
-        for (const job of r.jobs) for (const k of job.keys) { const j = J.judges[+k]; if (job.status === 'pending') { j.pending=true;j.batch=true;j.batchId=job.id; sent.add(j); } else j.error = job.note || 'バッチの送信に失敗しました'; }
+        for (const job of r.jobs) for (const k of job.keys) { const j = J.judges[+k]; if (job.status === 'pending') { j.pending=true;j.batch=true;j.batchId=job.id; sent.add(j); } else j.notes.push((job.note || 'バッチの送信に失敗しました') + '。すぐに実行しました'); }
         nowJ = J.judges.filter(j => !sent.has(j) && !j.error);
       } catch (e) { nowJ = J.judges; J.judges.forEach(j => j.notes.push('バッチで送れなかったため、すぐに実行しました')); }
       paintJudge(J);
@@ -1415,6 +1494,7 @@ async function openRun(id){if(operationBusy){$('#status').textContent='処理中
   $('#status').textContent = `履歴を表示中（${new Date(r.at * 1000).toLocaleString('ja-JP')}）`;
   renderAfter();
   if (hasPending(currentRun)) checkBatches(currentRun);
+  if (interruptedItems(currentRun).length || interruptedJudges(currentRun).length) resumeInterrupted(currentRun);
 }
 
 // ---------- 比べたあとのパネル ----------

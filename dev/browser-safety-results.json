@@ -1,11 +1,11 @@
 {
   "suite": "browser-safety",
-  "source_commit": "9831fa58b6556c919ca8fe6eb60fa3249447e92b",
+  "source_commit": "ec6cf8972f350c710b859c5bb5f7408dc84960df",
   "playwright": "1.51.0",
   "files_sha256": {
-    "index.html": "ebd93c0e81aeb1663ab09423e9bb9aa8334f17b63ed4e055ba1bf94c252f10cb",
-    "app.js": "b20dcad3e2e3e1f18b0d0bb1d9a859fba89ec2fa39a3a998885a26a5ed314782",
-    "backend.js": "49f887e08dd6e9bb81962237ed85a4a0cd26b8baf2a56d21b8d7fd9691cfc04f",
+    "index.html": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912",
+    "app.js": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df",
+    "backend.js": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
     "extras.js": "9e0338f87efb8095d2cf82ee6335fb0f65b47b9880c9737f9bf67d4bc99859f3"
   },
@@ -292,26 +292,26 @@
     "Public Pages probe does not deploy or change the live site"
   ],
   "public_probe": {
-    "status": "matches_checkout",
+    "status": "not_current_or_unavailable",
     "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
     "files": [
       {
         "path": "index.html",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "ebd93c0e81aeb1663ab09423e9bb9aa8334f17b63ed4e055ba1bf94c252f10cb",
-        "checkout_sha256": "ebd93c0e81aeb1663ab09423e9bb9aa8334f17b63ed4e055ba1bf94c252f10cb"
+        "checkout_sha256": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912"
       },
       {
         "path": "app.js",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "b20dcad3e2e3e1f18b0d0bb1d9a859fba89ec2fa39a3a998885a26a5ed314782",
-        "checkout_sha256": "b20dcad3e2e3e1f18b0d0bb1d9a859fba89ec2fa39a3a998885a26a5ed314782"
+        "checkout_sha256": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df"
       },
       {
         "path": "backend.js",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "49f887e08dd6e9bb81962237ed85a4a0cd26b8baf2a56d21b8d7fd9691cfc04f",
-        "checkout_sha256": "49f887e08dd6e9bb81962237ed85a4a0cd26b8baf2a56d21b8d7fd9691cfc04f"
+        "checkout_sha256": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2"
       },
       {
         "path": "builder.html",
@@ -325,10 +325,9 @@
   "failed": 0,
   "complete_variants": 4,
   "tested_candidate_files_sha256": {
-    "index.html": "ebd93c0e81aeb1663ab09423e9bb9aa8334f17b63ed4e055ba1bf94c252f10cb",
-    "app.js": "b20dcad3e2e3e1f18b0d0bb1d9a859fba89ec2fa39a3a998885a26a5ed314782",
-    "backend.js": "49f887e08dd6e9bb81962237ed85a4a0cd26b8baf2a56d21b8d7fd9691cfc04f",
+    "index.html": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912",
+    "app.js": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df",
+    "backend.js": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "98080b2049df3d44bdb361419cd3ed0c3b70826f"
+  }
 }

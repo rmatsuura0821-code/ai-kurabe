@@ -186,7 +186,7 @@ function stripUnsupported(body, msg, table) {
 const skipNote = label => label.startsWith('「') && label.includes('で実行しました') ? label : `「${label}」はこのモデルでは使えないため、外して実行しました`;
 function toolUnsupported(msg) {
   const m = (msg || '').toLowerCase();
-  return ['tool', 'web_search', 'google_search', 'search'].some(w => m.includes(w)) &&
+  return ['tool', 'web_search', 'google_search', 'search', 'connector'].some(w => m.includes(w)) &&
     ['not supported', 'unsupported', 'not available', 'does not support', 'invalid', 'unknown', 'not enabled'].some(w => m.includes(w));
 }
 const asMsgs = p => Array.isArray(p) ? p.map(m => ({role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '')})) : [{role: 'user', content: p}];
@@ -904,7 +904,7 @@ async function* streamMistral(c, key, model, prompt, search = true, o = {}) {
       if (label) { yield {note: skipNote(label)}; continue; }
       if (body.tools && (toolUnsupported(msg) || msg.toLowerCase().includes('premium'))) {
         if (body.tools[0].type === 'web_search_premium') { body.tools = [{type: 'web_search'}]; yield {note: 'ニュース付きの検索（premium）が使えないため、通常のWeb検索で実行しました'}; }
-        else { delete body.tools; yield {note: NO_SEARCH_NOTE}; }
+        else { delete body.tools; rememberNoSearch('mistral', model); yield {note: NO_SEARCH_NOTE}; }
         continue;
       }
       firstErr = msg;
@@ -1018,8 +1018,14 @@ const BATCH_PROVIDERS = ['openai', 'anthropic', 'gemini', 'mistral'];
 const BATCH_DISC = {openai: 0.5, anthropic: 0.5, gemini: 0.5, mistral: 0.5};
 const BATCH_SKIP = {xai: 'Grokのバッチ割引は2割で、Web検索の扱いも異なるため、通常どおりすぐに実行します',
   deepseek: 'DeepSeekにはバッチがないため、通常どおりすぐに実行します（ピーク時間帯以外は自動で半額です）'};
+// Web検索に対応していないと分かったモデルを、この端末で30日間覚えておく（バッチは送信後にやり直せないため、次回から検索なしで送る）
+const noSearchModel = (p, model) => { const m = kvGet('no_search', {}), t = isObj(m) ? m[`${p}:${model}`] : null; return typeof t === 'number' && Date.now() - t < 30 * 86400000; };
+function rememberNoSearch(p, model) {
+  stateOperation(async () => { const m = kvGet('no_search', {}), next = isObj(m) ? m : {}; next[`${p}:${model}`] = Date.now(); await kvSet('no_search', next); }).catch(() => {});
+}
 async function captureRequest(p, key, model, prompt, search, o) {
   const c = captureClient(), notes = [];
+  if (search && noSearchModel(p, model)) { search = false; notes.push(NO_SEARCH_NOTE); }
   try { for await (const ev of STREAMERS[p](c, key, model, prompt, search, o || {}, false, null)) if (ev.note) notes.push(ev.note); }
   catch (e) { if (e !== CAPTURED) throw e; }
   if (!c.req) throw new Error('リクエストを組み立てられませんでした');
@@ -1283,7 +1289,9 @@ async function checkBatch(c, row, persist = r => putBatch(r)) {
         const resp = ln.response || {};
         if (ln.error || (resp.status_code || 200) >= 400) {
           const e = ln.error || resp.body || {};
-          put(ln.custom_id, null, (isObj(e) ? e.message : String(e)) || 'エラー');
+          const msg = (isObj(e) ? e.message : String(e)) || 'エラー';
+          if (toolUnsupported(msg)) { rememberNoSearch('mistral', row.model); put(ln.custom_id, null, 'このモデルはWeb検索に対応していないため、バッチでは実行できませんでした。次回からは検索なしで送ります。もう一度実行してください'); }
+          else put(ln.custom_id, null, msg);
         } else put(ln.custom_id, eventsMistral(resp.body || {}));
       }
     }

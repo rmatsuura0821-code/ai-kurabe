@@ -1,6 +1,6 @@
 {
-  "source_commit": "9831fa58b6556c919ca8fe6eb60fa3249447e92b",
-  "status": "complete",
+  "source_commit": "ec6cf8972f350c710b859c5bb5f7408dc84960df",
+  "status": "tests_passed_publication_pending",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,55 +22,106 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "ebd93c0e81aeb1663ab09423e9bb9aa8334f17b63ed4e055ba1bf94c252f10cb",
-        "checkout_sha256": "ebd93c0e81aeb1663ab09423e9bb9aa8334f17b63ed4e055ba1bf94c252f10cb"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "b20dcad3e2e3e1f18b0d0bb1d9a859fba89ec2fa39a3a998885a26a5ed314782",
-        "checkout_sha256": "b20dcad3e2e3e1f18b0d0bb1d9a859fba89ec2fa39a3a998885a26a5ed314782"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "49f887e08dd6e9bb81962237ed85a4a0cd26b8baf2a56d21b8d7fd9691cfc04f",
-        "checkout_sha256": "49f887e08dd6e9bb81962237ed85a4a0cd26b8baf2a56d21b8d7fd9691cfc04f"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
     "Linux WebKit, not iPhone Safari",
     "Browser suite blocks CDN scripts and tests the fallback renderer"
   ],
-  "judge_recovery": {
-    "app_sha256": "b20dcad3e2e3e1f18b0d0bb1d9a859fba89ec2fa39a3a998885a26a5ed314782"
-  },
-  "candidate_files_sha256": {
-    "index.html": "ebd93c0e81aeb1663ab09423e9bb9aa8334f17b63ed4e055ba1bf94c252f10cb",
-    "app.js": "b20dcad3e2e3e1f18b0d0bb1d9a859fba89ec2fa39a3a998885a26a5ed314782",
-    "backend.js": "49f887e08dd6e9bb81962237ed85a4a0cd26b8baf2a56d21b8d7fd9691cfc04f",
-    "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "98080b2049df3d44bdb361419cd3ed0c3b70826f",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
+  "extra_regressions": {
+    "judge-fallback": {
+      "passed": 8,
+      "failed": 0,
+      "expected": 8
+    },
+    "lock-scope": {
+      "passed": 9,
+      "failed": 0,
+      "expected": 9
+    },
+    "final-items": {
+      "passed": 13,
+      "failed": 0,
+      "expected": 13
+    },
+    "url-and-judge": {
+      "passed": 13,
+      "failed": 0,
+      "expected": 13
+    },
+    "remaining-fixes": {
+      "passed": 13,
+      "failed": 0,
+      "expected": 13
+    },
+    "partial-usage": {
+      "passed": 7,
+      "failed": 0,
+      "expected": 7
     }
+  },
+  "judge_resume": {
+    "chromium": {
+      "provider_calls": 4,
+      "judge_retried_once": true,
+      "answer_retried_once": true,
+      "recent_or_non_batch_not_retried": true,
+      "failed_retry_not_repeated": true
+    },
+    "webkit": {
+      "provider_calls": 4,
+      "judge_retried_once": true,
+      "answer_retried_once": true,
+      "recent_or_non_batch_not_retried": true,
+      "failed_retry_not_repeated": true
+    }
+  },
+  "lock_wait": {
+    "chromium": {
+      "provider_delay_ms": 3000,
+      "other_tab_wait_ms": 1,
+      "batch_check_ms": 3409,
+      "status_saved": true
+    },
+    "webkit": {
+      "provider_delay_ms": 3000,
+      "other_tab_wait_ms": 2,
+      "batch_check_ms": 3411,
+      "status_saved": true
+    }
+  },
+  "history_paging": {
+    "chromium": {
+      "rows": [
+        100,
+        200,
+        250
+      ],
+      "more_button": [
+        true,
+        true,
+        false
+      ]
+    },
+    "webkit": {
+      "rows": [
+        100,
+        200,
+        250
+      ],
+      "more_button": [
+        true,
+        true,
+        false
+      ]
+    }
+  },
+  "additional_candidate": "Interrupted immediate answers and judges of batch-mode runs are retried once when the history is opened; judges fall back to an immediate run when a batch cannot be sent; Mistral models without web search are remembered",
+  "candidate_files_sha256": {
+    "index.html": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912",
+    "app.js": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df",
+    "backend.js": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
+    "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
   }
 }
