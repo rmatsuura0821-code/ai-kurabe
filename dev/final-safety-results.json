@@ -1,6 +1,6 @@
 {
-  "source_commit": "0d6c77b73f982d98efab311df353285c7f2bceea",
-  "status": "complete",
+  "source_commit": "561b7a25f3f7272bf83628e165aac3d9161326d8",
+  "status": "tests_passed_publication_pending",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,34 +22,7 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "4bddf977f06a2a0e284de7ea1f832195e205d954b28b910ddcf58395fda36005",
-        "checkout_sha256": "4bddf977f06a2a0e284de7ea1f832195e205d954b28b910ddcf58395fda36005"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "ecdb2083c0d628daad24a09a881aae76defec9fb944d04ff6ce0a9af648d3c41",
-        "checkout_sha256": "ecdb2083c0d628daad24a09a881aae76defec9fb944d04ff6ce0a9af648d3c41"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
-        "checkout_sha256": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
@@ -57,6 +30,11 @@
     "Browser suite blocks CDN scripts and tests the fallback renderer"
   ],
   "extra_regressions": {
+    "cheap-preset": {
+      "passed": 6,
+      "failed": 0,
+      "expected": 6
+    },
     "judge-fallback": {
       "passed": 8,
       "failed": 0,
@@ -124,13 +102,13 @@
     "chromium": {
       "provider_delay_ms": 3000,
       "other_tab_wait_ms": 2,
-      "batch_check_ms": 3410,
+      "batch_check_ms": 3411,
       "status_saved": true
     },
     "webkit": {
       "provider_delay_ms": 3000,
       "other_tab_wait_ms": 2,
-      "batch_check_ms": 3411,
+      "batch_check_ms": 3413,
       "status_saved": true
     }
   },
@@ -160,19 +138,11 @@
       ]
     }
   },
-  "additional_candidate": "A judge cut by a network error in a normal evaluation is retried once after the page is visible and online; failed judges can be retried on their own",
+  "additional_candidate": "The cheapest preset no longer picks multi-agent models and prefers the lighter model when prices tie",
   "candidate_files_sha256": {
-    "index.html": "4bddf977f06a2a0e284de7ea1f832195e205d954b28b910ddcf58395fda36005",
-    "app.js": "ecdb2083c0d628daad24a09a881aae76defec9fb944d04ff6ce0a9af648d3c41",
+    "index.html": "cf434dab1a41e54dadeac00155f18dcd4b51fc58be35f1d4af5251a33046bf73",
+    "app.js": "a89534c656ec6d91de85f4db51279f648a1ee14b1bf6524c19a904958ec34d2d",
     "backend.js": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "78180ded8f9bd7a70bd3674dbc74cef0411cdca0",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
-    }
   }
 }

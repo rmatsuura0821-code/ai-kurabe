@@ -401,6 +401,7 @@ const PRESETS = {
   balance: '各社の最新世代で、性能と価格のバランスがよい中位モデル',
 };
 const isStable = g => !/preview|exp/i.test(g.main.id);
+const HEAVY_MODEL = /multi-agent|deep-research/i;
 function presetPick(p, kind) {
   const fams = organize(p, true).families.filter(F => !F.key.startsWith('zz'));
   const latest = fams.find(F => F.rank >= 0) || fams[0];
@@ -408,8 +409,9 @@ function presetPick(p, kind) {
   const pref = gs => { const st = gs.filter(isStable); return st.length ? st : gs; };
   if (kind === 'cheap') {
     const blend = g => { const pr = priceOf(g.main.id); return pr ? pr[0] + pr[1] * 3 : Infinity; };
-    const all = pref(fams.flatMap(F => F.groups)).filter(g => blend(g) < Infinity && !CODE_MODEL.test(g.main.id));
-    if (all.length) return all.reduce((a, b) => blend(b) < blend(a) ? b : a).main.id;
+    // 複数エージェント型は単価が同じでもトークン消費が何倍にもなるため、最安の候補から外す。単価が同じなら下位の区分（より軽いモデル）を選ぶ
+    const all = pref(fams.flatMap(F => F.groups)).filter(g => blend(g) < Infinity && !CODE_MODEL.test(g.main.id) && !HEAVY_MODEL.test(g.main.id));
+    if (all.length) return all.reduce((a, b) => blend(b) < blend(a) || (blend(b) === blend(a) && (b.tier ?? -1) > (a.tier ?? -1)) ? b : a).main.id;
     const r = pref(latest.groups.filter(g => g.tier != null)); return r.length ? r[r.length - 1].main.id : null;
   }
   const ranked = pref(latest.groups.filter(g => g.tier != null && !CODE_MODEL.test(g.main.id)));
