@@ -1,6 +1,6 @@
 {
   "source_commit": "561b7a25f3f7272bf83628e165aac3d9161326d8",
-  "status": "tests_passed_publication_pending",
+  "status": "complete",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,7 +22,34 @@
     }
   },
   "publication": {
-    "status": "not_attempted"
+    "status": "matches_checkout",
+    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
+    "files": [
+      {
+        "path": "index.html",
+        "matches_checkout": true,
+        "remote_sha256": "cf434dab1a41e54dadeac00155f18dcd4b51fc58be35f1d4af5251a33046bf73",
+        "checkout_sha256": "cf434dab1a41e54dadeac00155f18dcd4b51fc58be35f1d4af5251a33046bf73"
+      },
+      {
+        "path": "app.js",
+        "matches_checkout": true,
+        "remote_sha256": "a89534c656ec6d91de85f4db51279f648a1ee14b1bf6524c19a904958ec34d2d",
+        "checkout_sha256": "a89534c656ec6d91de85f4db51279f648a1ee14b1bf6524c19a904958ec34d2d"
+      },
+      {
+        "path": "backend.js",
+        "matches_checkout": true,
+        "remote_sha256": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
+        "checkout_sha256": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2"
+      },
+      {
+        "path": "builder.html",
+        "matches_checkout": true,
+        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
+        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
+      }
+    ]
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
@@ -144,5 +171,13 @@
     "app.js": "a89534c656ec6d91de85f4db51279f648a1ee14b1bf6524c19a904958ec34d2d",
     "backend.js": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
+  },
+  "validated_commit": "b5b779f3a773e5fd2ede673b6449c909092f9768",
+  "pages_configuration": {
+    "build_type": "legacy",
+    "source": {
+      "branch": "main",
+      "path": "/"
+    }
   }
 }
