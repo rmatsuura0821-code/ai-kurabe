@@ -1112,6 +1112,7 @@ function renderJudge() {
       <button class="primary" id="jRun" data-testid="button-judge-run">評価する</button>
       <button id="jStop" disabled data-testid="button-judge-stop">停止</button>
       <button id="jReparse" data-testid="button-judge-reparse">保存済みの採点を再解析（通信なし）</button>
+      <button id="jRetryFailed" data-testid="button-judge-retry-failed">エラーの審査員だけやり直す</button>
       <span class="muted" id="jStatus">${elig.length}件の回答（${chars >= 10000 ? '約' + Math.round(chars / 10000).toLocaleString() + '万' : chars.toLocaleString()}文字）を各審査員に読ませます</span>
     </div>
     <div id="jOut"></div>`;
@@ -1130,6 +1131,7 @@ function renderJudge() {
   $('#jBatch').onchange = e => { jcfg.batch = e.target.checked; saveJcfg(); };
   $('#jFocus').oninput = e => { jcfg.focus = e.target.value; saveJcfg(); };
   $('#jReparse').onclick = () => exclusiveOperation(reparseSavedJudge, []);
+  $('#jRetryFailed').onclick = () => exclusiveOperation(retryFailedJudges, []);
   $('#jRun').onclick = runJudge;
   $('#jStop').onclick = () => jController && jController.abort();
   markJPreset();
@@ -1185,6 +1187,66 @@ function interruptedJudges(run) {
   if (!run || !run.id || !J || !Array.isArray(J.judges) || !Array.isArray(J.answers) || !((J.cfg && J.cfg.batch) || J.judges.some(j => j && j.batch))) return [];
   return J.judges.filter(j => j && Array.isArray(j.perm) && !j.scores && cutUnit(j, false, J.at));
 }
+// ---------- 評価中に通信が切れたときのやり直し ----------
+// アプリ側には通信を止める処理がないため、切れる原因は端末・回線側（画面を離れた、回線が切り替わった等）。
+// 切れた審査員は、画面に戻って回線がつながってから1回だけ自動でやり直す（切れる前の分と二重に課金されることがある）
+const RETRY_NOTE = '通信が途中で切れたため、自動で1回やり直しました（切れる前の分の料金が別にかかっている場合があります）';
+function waitForeground(signal, ms = 2000) {
+  return new Promise(res => {
+    const ok = () => !document.hidden && navigator.onLine !== false;
+    let t = null;
+    const done = () => { clearTimeout(t); document.removeEventListener('visibilitychange', check); window.removeEventListener('online', check); signal.removeEventListener('abort', done); res(); };
+    function check() { clearTimeout(t); if (signal.aborted) return done(); if (ok()) t = setTimeout(() => (ok() || signal.aborted) ? done() : check(), ms); }
+    document.addEventListener('visibilitychange', check); window.addEventListener('online', check); signal.addEventListener('abort', done);
+    check();
+  });
+}
+async function judgeStream(run, J, j, order, signal) {
+  delete j.error; delete j.usage; delete j.seconds; j.text = ''; j.thoughts = ''; j.notes = [];
+  try {
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    await askStream({provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), order, J.cfg), search: J.cfg.search, options: {}},
+      signal, ev => {
+        if (ev.replace != null) j.text = ev.replace;
+        if (ev.t) j.text += ev.t;
+        if (ev.th) j.thoughts += ev.th;
+        if (ev.note) j.notes.push(ev.note);
+        if (ev.error) j.error = ev.error;
+        if (ev.usage) j.usage = ev.usage;
+        if (ev.done) j.seconds = ev.seconds;
+      });
+  } catch (e) {
+    j.error = signal.aborted ? '停止しました' : /load failed|failed to fetch|network/i.test(e.message) ? `通信が途中で切れました（${e.message}）` : e.message;
+  }
+}
+const failedJudges = J => (J && Array.isArray(J.judges) ? J.judges : []).filter(j => j && j.error && !j.scores && !j.pending && Array.isArray(j.perm));
+async function retryFailedJudges() {
+  const run = currentRun, J = run && run.judge;
+  const say = t => { const e = $('#jStatus'); if (e) e.textContent = t; };
+  const failed = failedJudges(J);
+  if (!failed.length) { say('やり直す審査員はいません（エラーになった審査員がいるときに使えます）'); return; }
+  const answers = judgeEligible().map(it => ({provider: it.provider, model: it.model, rep: it.rep, text: finalText(it), sources: lastDone(it).sources || []}));
+  const same = Array.isArray(J.answers) && answers.length === J.answers.length && answers.every((a, i) => J.answers[i] && a.provider === J.answers[i].provider && a.model === J.answers[i].model && (a.rep || 0) === (J.answers[i].rep || 0));
+  if (!same) { say('評価したときと回答の構成が変わっているため、一部だけのやり直しはできません。「評価する」を押してください'); return; }
+  if (!await askConfirm(`エラーになった審査員${failed.length}人だけをやり直します（ほかの審査員の採点はそのまま残ります）。やり直す分の料金がかかります。実行しますか？`, 'やり直す')) return;
+  jController = new AbortController();
+  $('#jRun').disabled = true; $('#jStop').disabled = false;
+  say(`エラーになった審査員${failed.length}人をやり直しています…（1人ずつ実行します）`);
+  await runJudgesInOrder(failed, async j => {
+    delete j.batch; delete j.batchId;
+    const t0 = Date.now();
+    const tick = setInterval(() => { j.elapsed = Math.round((Date.now() - t0) / 1000); paintJudge(J); }, 2000);
+    paintJudge(J);
+    await judgeStream(run, J, j, j.perm.map(i => answers[i]), jController.signal);
+    clearInterval(tick);
+    finishJudge(J, j);
+    paintJudge(J);
+  });
+  const left = failedJudges(J).length;
+  if (run.id) await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});
+  say(`${failed.length - left}人の採点をやり直しました${left ? `（${left}人はまたエラーになりました）` : ''}${run.id ? ' ・ 履歴に保存しました' : ''}`);
+}
+
 async function resumeInterrupted(...args){return exclusiveOperation(resumeInterruptedImpl,args);}
 async function resumeInterruptedImpl(run) {
   if (!run || run !== currentRun) return;
@@ -1291,6 +1353,17 @@ async function runJudgeImpl() {
         });
     } catch (e) {
       j.error = jController.signal.aborted ? '停止しました' : /load failed|failed to fetch|network/i.test(e.message) ? `通信が途中で切れました（${e.message}）` : e.message;
+    }
+    if (!jController.signal.aborted && j.error && !j.scores && CUT_RE.test(j.error) && !(j.autoRetry >= 1)) {
+      j.autoRetry = (j.autoRetry || 0) + 1;
+      $('#jStatus').textContent = '通信が切れました。この画面に戻って回線がつながると、自動で1回やり直します…（やめるときは「停止」）';
+      paintJudge(J);
+      await waitForeground(jController.signal);
+      if (!jController.signal.aborted) {
+        $('#jStatus').textContent = `通信が切れた審査員をやり直しています… ${done} / ${nowJ.length}`;
+        await judgeStream(run, J, j, order, jController.signal);
+        j.notes.push(RETRY_NOTE);
+      }
     }
     clearInterval(tick);
     finishJudge(J, j);

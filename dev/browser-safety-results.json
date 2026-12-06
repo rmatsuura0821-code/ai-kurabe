@@ -1,10 +1,10 @@
 {
   "suite": "browser-safety",
-  "source_commit": "ec6cf8972f350c710b859c5bb5f7408dc84960df",
+  "source_commit": "0d6c77b73f982d98efab311df353285c7f2bceea",
   "playwright": "1.51.0",
   "files_sha256": {
-    "index.html": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912",
-    "app.js": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df",
+    "index.html": "4bddf977f06a2a0e284de7ea1f832195e205d954b28b910ddcf58395fda36005",
+    "app.js": "ecdb2083c0d628daad24a09a881aae76defec9fb944d04ff6ce0a9af648d3c41",
     "backend.js": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
     "extras.js": "9e0338f87efb8095d2cf82ee6335fb0f65b47b9880c9737f9bf67d4bc99859f3"
@@ -292,20 +292,20 @@
     "Public Pages probe does not deploy or change the live site"
   ],
   "public_probe": {
-    "status": "matches_checkout",
+    "status": "not_current_or_unavailable",
     "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
     "files": [
       {
         "path": "index.html",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912",
-        "checkout_sha256": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912"
+        "checkout_sha256": "4bddf977f06a2a0e284de7ea1f832195e205d954b28b910ddcf58395fda36005"
       },
       {
         "path": "app.js",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df",
-        "checkout_sha256": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df"
+        "checkout_sha256": "ecdb2083c0d628daad24a09a881aae76defec9fb944d04ff6ce0a9af648d3c41"
       },
       {
         "path": "backend.js",
@@ -325,10 +325,9 @@
   "failed": 0,
   "complete_variants": 4,
   "tested_candidate_files_sha256": {
-    "index.html": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912",
-    "app.js": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df",
+    "index.html": "4bddf977f06a2a0e284de7ea1f832195e205d954b28b910ddcf58395fda36005",
+    "app.js": "ecdb2083c0d628daad24a09a881aae76defec9fb944d04ff6ce0a9af648d3c41",
     "backend.js": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "4fab5bd1aaff1435f84fdc456cd8399c93736da8"
+  }
 }

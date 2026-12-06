@@ -1,6 +1,6 @@
 {
-  "source_commit": "ec6cf8972f350c710b859c5bb5f7408dc84960df",
-  "status": "complete",
+  "source_commit": "0d6c77b73f982d98efab311df353285c7f2bceea",
+  "status": "tests_passed_publication_pending",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,34 +22,7 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912",
-        "checkout_sha256": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df",
-        "checkout_sha256": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
-        "checkout_sha256": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
@@ -88,6 +61,22 @@
       "expected": 7
     }
   },
+  "judge_retry": {
+    "chromium": {
+      "provider_calls": 7,
+      "cut_judge_retried_once": true,
+      "waits_until_visible": true,
+      "failed_retry_not_repeated": true,
+      "retry_failed_only_button": true
+    },
+    "webkit": {
+      "provider_calls": 7,
+      "cut_judge_retried_once": true,
+      "waits_until_visible": true,
+      "failed_retry_not_repeated": true,
+      "retry_failed_only_button": true
+    }
+  },
   "judge_resume": {
     "chromium": {
       "provider_calls": 4,
@@ -107,8 +96,8 @@
   "lock_wait": {
     "chromium": {
       "provider_delay_ms": 3000,
-      "other_tab_wait_ms": 1,
-      "batch_check_ms": 3409,
+      "other_tab_wait_ms": 2,
+      "batch_check_ms": 3410,
       "status_saved": true
     },
     "webkit": {
@@ -144,19 +133,11 @@
       ]
     }
   },
-  "additional_candidate": "Interrupted immediate answers and judges of batch-mode runs are retried once when the history is opened; judges fall back to an immediate run when a batch cannot be sent; Mistral models without web search are remembered",
+  "additional_candidate": "A judge cut by a network error in a normal evaluation is retried once after the page is visible and online; failed judges can be retried on their own",
   "candidate_files_sha256": {
-    "index.html": "94624e543a07bcb31055249886880da6c45d1adef6ed79fe767ddc517838e912",
-    "app.js": "c5cbbf2d000495f2dc68bc66dee7eaa771e1c62db0ce1a58b847207f4e73d8df",
+    "index.html": "4bddf977f06a2a0e284de7ea1f832195e205d954b28b910ddcf58395fda36005",
+    "app.js": "ecdb2083c0d628daad24a09a881aae76defec9fb944d04ff6ce0a9af648d3c41",
     "backend.js": "2d5b7ae0da3c77eaf18a48a56d3302bcd3edf7673bed6ed3fe7aa5176a9973d2",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "4fab5bd1aaff1435f84fdc456cd8399c93736da8",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
-    }
   }
 }
