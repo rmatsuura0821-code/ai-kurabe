@@ -40,7 +40,19 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 function safeSourceUrl(url){try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)?u.href:'#';}catch{return '#';}}
 function md(text) {
   if (window.marked && window.DOMPurify) {
-    try { return DOMPurify.sanitize(marked.parse(text, {breaks: true})); } catch {}
+    try {
+      // 回答に入っている画像は自動では読み込まない（読み込むと、画像の置き場所に利用者の接続元が伝わるため）。押せば開けるリンクに置き換える
+      const t = document.createElement('template');
+      t.innerHTML = DOMPurify.sanitize(marked.parse(text, {breaks: true}), {FORBID_TAGS: ['picture', 'source', 'video', 'audio', 'track', 'style', 'svg', 'math', 'input'], FORBID_ATTR: ['style', 'srcset', 'background', 'poster']});
+      for (const im of [...t.content.querySelectorAll('img')]) {
+        const href = safeSourceUrl(im.getAttribute('src') || ''), alt = im.getAttribute('alt') || '';
+        const n = document.createElement(href !== '#' && !im.closest('a') ? 'a' : 'span');
+        if (n.tagName === 'A') { n.href = href; n.target = '_blank'; n.rel = 'noopener noreferrer'; n.title = '画像は自動では読み込みません。押すと別の画面で開きます'; }
+        n.textContent = '［画像' + (alt ? '：' + alt : '') + '］';
+        im.replaceWith(n);
+      }
+      return t.innerHTML;
+    } catch {}
   }
   return '<div style="white-space:pre-wrap">' + esc(text) + '</div>';
 }
@@ -1193,6 +1205,14 @@ function interruptedJudges(run) {
 // アプリ側には通信を止める処理がないため、切れる原因は端末・回線側（画面を離れた、回線が切り替わった等）。
 // 切れた審査員は、画面に戻って回線がつながってから1回だけ自動でやり直す（切れる前の分と二重に課金されることがある）
 const RETRY_NOTE = '通信が途中で切れたため、自動で1回やり直しました（切れる前の分の料金が別にかかっている場合があります）';
+// 切れた原因を次に調べられるように、切れたときの画面と回線の様子を審査員の注記に残す
+let lastHiddenAt = 0, lastOfflineAt = 0;
+document.addEventListener('visibilitychange', () => { if (document.hidden) lastHiddenAt = Date.now(); });
+window.addEventListener('offline', () => { lastOfflineAt = Date.now(); });
+function cutState(j) {
+  const ago = t => t ? `${Math.round((Date.now() - t) / 1000)}秒前` : 'なし';
+  return `切断時の記録：画面を離れた＝${ago(lastHiddenAt)}・回線が切れた＝${ago(lastOfflineAt)}・今の画面＝${document.hidden ? '非表示' : '表示中'}・今の回線＝${navigator.onLine === false ? 'オフライン' : 'オンライン'}` + (j && j.elapsed != null ? `・開始から約${j.elapsed}秒` : '');
+}
 function waitForeground(signal, ms = 2000) {
   return new Promise(res => {
     const ok = () => !document.hidden && navigator.onLine !== false;
@@ -1358,13 +1378,15 @@ async function runJudgeImpl() {
     }
     if (!jController.signal.aborted && j.error && !j.scores && CUT_RE.test(j.error) && !(j.autoRetry >= 1)) {
       j.autoRetry = (j.autoRetry || 0) + 1;
+      (j.notes = Array.isArray(j.notes) ? j.notes : []).push(cutState(j));
+      const kept = [...j.notes];   // やり直すと注記が消えるため、切れる前の注記を残しておく
       $('#jStatus').textContent = '通信が切れました。この画面に戻って回線がつながると、自動で1回やり直します…（やめるときは「停止」）';
       paintJudge(J);
       await waitForeground(jController.signal);
       if (!jController.signal.aborted) {
         $('#jStatus').textContent = `通信が切れた審査員をやり直しています… ${done} / ${nowJ.length}`;
         await judgeStream(run, J, j, order, jController.signal);
-        j.notes.push(RETRY_NOTE);
+        j.notes = [...new Set([...kept, ...j.notes]), RETRY_NOTE];
       }
     }
     clearInterval(tick);

@@ -92,6 +92,7 @@ def main():
                 page.locator('#jRun').click()
                 j = judged(2001, 'cut judge retried automatically')[0]
                 assert state['calls'] == 2 and j.get('autoRetry') == 1 and not j.get('error') and any('自動で1回やり直しました' in n for n in j['notes']), engine + ': auto retry state ' + json.dumps(j, ensure_ascii=False)[:400]
+                assert any('切断時の記録' in n for n in j['notes']), engine + ': the note written before the retry was lost ' + json.dumps(j['notes'], ensure_ascii=False)[:400]
 
                 open_run(2002); state['cut'] = 1; page.evaluate(HIDE, True)
                 page.locator('#jRun').click()
@@ -101,6 +102,8 @@ def main():
                 page.evaluate(HIDE, False)
                 j = judged(2002, 'retried after the page became visible')[0]
                 assert state['calls'] == 4 and j.get('autoRetry') == 1
+                cut = [n for n in j['notes'] if '切断時の記録' in n]
+                assert cut and '画面を離れた＝なし' not in cut[0] and any('自動で1回やり直しました' in n for n in j['notes']), engine + ': the cut record does not show that the page was hidden ' + json.dumps(j['notes'], ensure_ascii=False)[:400]
 
                 open_run(2003); state['cut'] = 5
                 page.locator('#jRun').click()
