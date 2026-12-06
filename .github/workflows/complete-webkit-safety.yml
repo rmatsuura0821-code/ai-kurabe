@@ -1,4 +1,4 @@
-name: Rerun reviewed safety finalizer with the cheapest preset fix
+name: Rerun reviewed safety finalizer with the broken record guard
 on:
   push:
     branches: [main]
@@ -36,25 +36,24 @@ jobs:
           assert hashlib.sha1(b'blob '+str(len(raw)).encode()+bytes([0])+raw).hexdigest()=='e85441e2324b6aa4379fd757fbc9a13ae0b603ae','Reviewed finalizer changed; refusing to execute'
           body=textwrap.dedent(raw.decode('utf-8').rsplit('        run: |\n',1)[1])
           needle="    subprocess.run(['node','--check','backend.js'],check=True)"
-          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("CODE=['backend.js','index.html','dev/data_safety_smoke.py']","CODE=['backend.js','index.html','app.js','dev/data_safety_smoke.py']"),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Keep multi-agent models out of the cheapest preset'")]
+          swaps=[("    replace_many('index.html','fe16ecd51aa7b7c201d553f33d492b2298deaf39',[(\"./backend.js?v=20261130-safety2\",\"./backend.js?v=20261130-safety3\",1)])\n",""),("'Fix history ID collisions and aborted saves after all safety checks pass'","'Keep the history list and trends working when one record is damaged'")]
           for old,new in swaps:
               assert body.count(old)==1,'Finalizer text not as reviewed: '+old
               body=body.replace(old,new)
           assert body.count(needle)==1
-          extra=r"""    replace_many('app.js','817b48c043a28b152c5df6df65b8e461b3cd80bf',[("    const all = pref(fams.flatMap(F => F.groups)).filter(g => blend(g) < Infinity && !CODE_MODEL.test(g.main.id));\n    if (all.length) return all.reduce((a, b) => blend(b) < blend(a) ? b : a).main.id;","    // 複数エージェント型は単価が同じでもトークン消費が何倍にもなるため、最安の候補から外す。単価が同じなら下位の区分（より軽いモデル）を選ぶ\n    const all = pref(fams.flatMap(F => F.groups)).filter(g => blend(g) < Infinity && !CODE_MODEL.test(g.main.id) && !HEAVY_MODEL.test(g.main.id));\n    if (all.length) return all.reduce((a, b) => blend(b) < blend(a) || (blend(b) === blend(a) && (b.tier ?? -1) > (a.tier ?? -1)) ? b : a).main.id;",1),("const isStable = g => !/preview|exp/i.test(g.main.id);","const isStable = g => !/preview|exp/i.test(g.main.id);\nconst HEAVY_MODEL = /multi-agent|deep-research/i;",1)])
-              replace_many('index.html','07ee45887d6b3b368468699c707eb75a4c0ef528',[("./app.js?v=20261206-judge3","./app.js?v=20261206-judge4",1)])
-              subprocess.run(['node','--check','app.js'],check=True)
+          extra=r"""    replace_many('backend.js','b654625fb0c98f96c1d49e942923513fc6d88f12',[("const liveRuns = () => [...RUNS.values()].filter(r => !r.deleted);","const liveRuns = () => [...RUNS.values()].filter(r => !r.deleted);\n// 壊れた記録（回答の一覧に空の値が混ざる等）が1件あっても、一覧や集計の全体を止めない\nconst okRows = r => Array.isArray(r && r.results) ? r.results.filter(isObj) : [];\nconst okJudge = J => isObj(J) && Array.isArray(J.answers) && J.answers.every(isObj) && Array.isArray(J.judges) && J.judges.every(j => isObj(j) && (j.scores == null || isObj(j.scores))) ? J : null;",1),("  const t = (prompt || '').toLowerCase();","  const t = (typeof prompt === 'string' ? prompt : '').toLowerCase();",1),("    id: r.id, prompt: r.prompt, at: r.at, count: (r.results || []).length,\n    genre: (r.extra || {}).genre || classify(r.prompt),\n    turns: Math.max(1, ...(r.results || []).map(x => 1 + ((x.follow || []).length))),","    id: r.id, prompt: typeof r.prompt === 'string' ? r.prompt : '', at: r.at, count: okRows(r).length,\n    genre: (isObj(r.extra) ? r.extra : {}).genre || classify(r.prompt),\n    turns: Math.max(1, ...okRows(r).map(x => 1 + (Array.isArray(x.follow) ? x.follow.length : 0))),",1),("  return {id: r.id, prompt: r.prompt, at: r.at, results: r.results || [], judge: r.judge || null, extra: ex};","  return {id: r.id, prompt: typeof r.prompt === 'string' ? r.prompt : '', at: r.at, results: okRows(r), judge: okJudge(r.judge), extra: ex};",1),("    const results = run.results || [], J = run.judge || {};\n    const answers = J.answers || [];\n    const jl = (J.judges || []).filter(j => j.scores && Object.keys(j.scores).length);","    const results = okRows(run), J = okJudge(run.judge) || {};\n    const answers = J.answers || [];\n    const jl = (J.judges || []).filter(j => isObj(j.scores) && Object.keys(j.scores).length);",1)])
+              replace_many('index.html','894d1b0eb8a8b3c83756b789b1c35ee2e987d9b9',[("./backend.js?v=20261206-safety10","./backend.js?v=20261206-safety11",1)])
               state['extra_regressions']={}
               for name,count in [('cheap-preset',6),('judge-fallback',8),('lock-scope',9),('final-items',13),('url-and-judge',13),('remaining-fixes',13),('partial-usage',7)]:
                   out=json.loads(subprocess.run(['node','dev/'+name+'-regression.cjs','backend.js'],capture_output=True,text=True).stdout)
                   state['extra_regressions'][name]={'passed':out['passed'],'failed':out['failed'],'expected':count}
                   assert out['passed']==count and out['failed']==0,name+' regression failed'
-              for name,key in [('judge_retry_check','judge_retry'),('judge_resume_check','judge_resume'),('lock_wait_check','lock_wait'),('history_paging_check','history_paging')]:
+              for name,key in [('broken_record_check','broken_record'),('judge_retry_check','judge_retry'),('judge_resume_check','judge_resume'),('lock_wait_check','lock_wait'),('history_paging_check','history_paging')]:
                   run=subprocess.run(['python','dev/'+name+'.py'],capture_output=True,text=True,timeout=300)
                   assert run.returncode==0,name+' failed: '+run.stderr[-900:]
                   state[key]=json.loads(run.stdout)['engines']
                   assert sorted(state[key])==['chromium','webkit'],name+' incomplete'
-              state['additional_candidate']='The cheapest preset no longer picks multi-agent models and prefers the lighter model when prices tie'
+              state['additional_candidate']='One damaged history or evaluation record no longer stops the history list, opening, deleting or the trends'
           """
           body=body.replace(needle,extra+needle)
-          exec(compile(body,'reviewed-finalizer-with-cheap-preset','exec'),globals())
+          exec(compile(body,'reviewed-finalizer-with-broken-record-guard','exec'),globals())
