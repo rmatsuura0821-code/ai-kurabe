@@ -1036,11 +1036,37 @@ function judgePrompt(prompt, answers, cfg) {
   return lines.join('\n');
 }
 function parseJudge(text) {
-  const blocks = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map(m => m[1]);
-  const cands = blocks.reverse();
-  const a = text.indexOf('{'), b = text.lastIndexOf('}');
-  if (a >= 0 && b > a) cands.push(text.slice(a, b + 1));
-  for (const c of cands) { try { const j = JSON.parse(c.trim()); if(j&&j.answers&&typeof j.answers==='object'&&!Array.isArray(j.answers)&&(j.ranking==null||(Array.isArray(j.ranking)&&j.ranking.every(x=>typeof x==='string'&&/^[A-Z]$/.test(x))))&&Object.entries(j.answers).every(([k,v])=>/^[A-Z]$/.test(k)&&v&&typeof v==='object'&&!Array.isArray(v)))return j; } catch {} }
+  if (typeof text !== 'string' || text.length > 2000000) return null;
+  const candidates = [];
+  const stack = []; let quoted = false, escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"' && stack.length) { quoted = true; continue; }
+    if (ch === '{') stack.push(i);
+    else if (ch === '}' && stack.length) {
+      const start = stack.pop();
+      if (candidates.length < 1000) candidates.push(text.slice(start, i + 1));
+    }
+  }
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    try {
+      const j = JSON.parse(candidates[i]);
+      if (!j || !j.answers || typeof j.answers !== 'object' || Array.isArray(j.answers)) continue;
+      const entries = Object.entries(j.answers);
+      if (!entries.length || !entries.every(([k,v]) => /^[A-Z]$/.test(k) && v && typeof v === 'object' && !Array.isArray(v) &&
+          ['accuracy','instruction','coverage','clarity','usefulness','overall'].every(c => v[c] == null ||
+            (['number','string'].includes(typeof v[c]) && String(v[c]).trim() !== '' && Number.isFinite(Number(v[c])))) &&
+          v.overall != null)) continue;
+      if (j.ranking != null && (!Array.isArray(j.ranking) || !j.ranking.every(k => typeof k === 'string' && Object.hasOwn(j.answers, k)))) continue;
+      return j;
+    } catch {}
+  }
   return null;
 }
 const sc=v=>{if(v==null||v===''||typeof v==='boolean')return null;const n=Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : null; };
@@ -1085,6 +1111,7 @@ function renderJudge() {
     <div class="row">
       <button class="primary" id="jRun" data-testid="button-judge-run">評価する</button>
       <button id="jStop" disabled data-testid="button-judge-stop">停止</button>
+      <button id="jReparse" data-testid="button-judge-reparse">保存済みの採点を再解析（通信なし）</button>
       <span class="muted" id="jStatus">${elig.length}件の回答（${chars >= 10000 ? '約' + Math.round(chars / 10000).toLocaleString() + '万' : chars.toLocaleString()}文字）を各審査員に読ませます</span>
     </div>
     <div id="jOut"></div>`;
@@ -1102,6 +1129,7 @@ function renderJudge() {
   $('#jSearch').onchange = e => { jcfg.search = e.target.checked; saveJcfg(); };
   $('#jBatch').onchange = e => { jcfg.batch = e.target.checked; saveJcfg(); };
   $('#jFocus').oninput = e => { jcfg.focus = e.target.value; saveJcfg(); };
+  $('#jReparse').onclick = () => exclusiveOperation(reparseSavedJudge, []);
   $('#jRun').onclick = runJudge;
   $('#jStop').onclick = () => jController && jController.abort();
   markJPreset();
@@ -1116,6 +1144,28 @@ function markJPreset() {
   const btn = $('#jRun'); if (btn) btn.textContent = jcfg.judges.length ? `評価する（審査員${jcfg.judges.length}人）` : '評価する';
 }
 
+async function runJudgesInOrder(judges, fn) {
+  for (const judge of judges) await fn(judge);
+}
+async function reparseSavedJudge() {
+  const run = currentRun;
+  if (!run || !run.judge) return;
+  const next = JSON.parse(JSON.stringify(run.judge)); let repaired = 0;
+  for (const j of next.judges || []) {
+    if (!j.error || !j.error.startsWith('採点結果を読み取れませんでした') || !j.text || !Array.isArray(j.perm)) continue;
+    const parsed = parseJudge(j.text);
+    if (!parsed || Object.keys(parsed.answers).length !== j.perm.length ||
+        !j.perm.every((_, i) => Object.hasOwn(parsed.answers, letter(i)))) continue;
+    delete j.error;
+    finishJudge(next, j);
+    if (!j.error && j.scores) repaired++;
+  }
+  if (!repaired) { $('#jStatus').textContent = '再解析できる採点がありません。「審査員の出力」の内容を確認してください（APIへの再送信はしていません）'; return; }
+  if (run.id) await api(`/api/runs/${run.id}/judge`, {method:'PUT',body:JSON.stringify({judge:next})});
+  run.judge = next; paintJudge(next);
+  $('#jStatus').textContent = `${repaired}人分の保存済み採点を再解析しました（APIへの再送信なし）`;
+}
+
 async function runJudge(...args){return exclusiveOperation(runJudgeImpl,args);}
 async function runJudgeImpl() {
   const elig = judgeEligible();
@@ -1127,7 +1177,7 @@ async function runJudgeImpl() {
   run.judge = J;
   jController = new AbortController();
   $('#jRun').disabled = true; $('#jStop').disabled = false;
-  let done = 0; $('#jStatus').textContent = `審査中… 0 / ${J.judges.length}`;
+  let done = 0; $('#jStatus').textContent = `審査中… 0 / ${J.judges.length}（通常の評価は1人ずつ実行します）`;
   paintJudge(J);
   let nowJ = J.judges;
   if (jcfg.batch && run.id) {
@@ -1144,11 +1194,12 @@ async function runJudgeImpl() {
       await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})}).catch(() => {});
     }
   }
-  await Promise.all(nowJ.map(async j => {
+  await runJudgesInOrder(nowJ, async j => {
     const order = j.perm.map(i => answers[i]);
     const t0 = Date.now();
     const tick = setInterval(() => { j.elapsed = Math.round((Date.now() - t0) / 1000); paintJudge(J); }, 2000);
     try {
+      if (jController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
       await askStream({provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), order, J.cfg), search: J.cfg.search, options: {}},
         jController.signal, ev => {
           if (ev.replace != null) j.text = ev.replace;
@@ -1166,7 +1217,7 @@ async function runJudgeImpl() {
     finishJudge(J, j);
     done++; $('#jStatus').textContent = `審査中… ${done} / ${nowJ.length}`;
     paintJudge(J);
-  }));
+  });
   $('#jRun').disabled = false; $('#jStop').disabled = true;
   const cost = J.judges.reduce((n, j) => n + (costOf(j.model, j.usage, J.at) || 0), 0);
   const pendJ = J.judges.filter(j => j.pending).length;
