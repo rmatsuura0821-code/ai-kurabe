@@ -348,7 +348,18 @@ function matchPreset(keys) {
   }
   return null;
 }
+// 違いの分析・統合回答に使うモデルの既定：Claudeの最上位モデル（Claudeのキーがなければ、他社の最上位）
+function defaultTopModel() { const ks = presetKeys('flagship'); return ks.find(k => k.startsWith('anthropic:')) || ks[0] || ''; }
+// 既定を切り替えたとき（topDefault: 2）に一度だけ、以前の自動の既定のまま（または未設定）の分析・統合のモデルを新しい既定にする。自分で選び直してあるモデルは変えない
+function migrateTopDefault() {
+  if (jcfg.topDefault === 2 || !PROVIDERS.some(p => (state.models[p] || []).length)) return;
+  const d = defaultTopModel(); if (!d) return;
+  if (!jcfg.analyst || jcfg.analyst === (presetKeys('balance')[0] || '')) jcfg.analyst = d;
+  if (!jcfg.synth || jcfg.synth === (presetKeys('flagship')[0] || '')) jcfg.synth = d;
+  jcfg.topDefault = 2;
+}
 function followPresets() {
+  migrateTopDefault();
   // 初回だけ：今の選び方がセットそのものなら、以後は自動で追従する
   if (jcfg.modelSet === undefined) jcfg.modelSet = matchPreset([...selected]);
   if (jcfg.judgeSet === undefined) jcfg.judgeSet = matchPreset(jcfg.judges);
@@ -1781,7 +1792,7 @@ function renderAnalysis() {
   const list = answered();
   if (!currentRun || list.length < 2 || currentRun.busy === 'run') { sec.hidden = true; return; }
   sec.hidden = false;
-  if (!jcfg.analyst || !splitKey(jcfg.analyst)) jcfg.analyst = presetKeys('balance')[0] || '';
+  if (!jcfg.analyst || !splitKey(jcfg.analyst)) jcfg.analyst = defaultTopModel();
   sec.innerHTML = `<h2>違いの分析</h2>
     <p class="muted">AIが回答を読み比べて、共通点・それぞれにしかない指摘・主張の食い違いを整理します。食い違う主張は表で色分けし、独自の指摘は回答の中で黄色く強調できます。</p>
     <div class="row"><label class="muted">分析するモデル <select id="aModel" data-testid="select-analyst">${modelSelectHtml(jcfg.analyst)}</select></label>
@@ -1893,7 +1904,7 @@ function renderSynth() {
   const list = answered();
   if (!currentRun || list.length < 2 || currentRun.busy === 'run') { sec.hidden = true; return; }
   sec.hidden = false;
-  if (!jcfg.synth || !splitKey(jcfg.synth)) jcfg.synth = presetKeys('flagship')[0] || '';
+  if (!jcfg.synth || !splitKey(jcfg.synth)) jcfg.synth = defaultTopModel();
   sec.innerHTML = `<h2>統合回答</h2>
     <p class="muted">全モデルの回答（と、あればAIによる評価・違いの分析の結果）を1つのモデルに渡し、良いところを取り入れて食い違いを検証した「いいとこ取り」の回答を作ります。</p>
     <div class="row"><label class="muted">まとめるモデル <select id="sModel" data-testid="select-synth">${modelSelectHtml(jcfg.synth)}</select></label>

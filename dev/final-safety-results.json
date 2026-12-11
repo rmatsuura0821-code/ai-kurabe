@@ -1,6 +1,6 @@
 {
-  "source_commit": "b7f397b0158ef49df63be4c2d7299b6c6af0e33c",
-  "status": "complete",
+  "source_commit": "d67a27f2e7e542cf80fa866e18f3cd54bf218f24",
+  "status": "tests_passed_publication_pending",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,34 +22,7 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "e8a244c44b1d16e98484bcb1d31f06268103ee0f402c4e74c11b25db7c827a5e",
-        "checkout_sha256": "e8a244c44b1d16e98484bcb1d31f06268103ee0f402c4e74c11b25db7c827a5e"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "7b2d8c1fa89fee309fc81da449d3bd01dd409628933f3b0b418b636cabd8a7d8",
-        "checkout_sha256": "7b2d8c1fa89fee309fc81da449d3bd01dd409628933f3b0b418b636cabd8a7d8"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "dac050da6a25c8107d2b5acdb961192782a46c69e215f355b552bfb226b1274e",
-        "checkout_sha256": "dac050da6a25c8107d2b5acdb961192782a46c69e215f355b552bfb226b1274e"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
@@ -57,6 +30,11 @@
     "Browser suite blocks CDN scripts and tests the fallback renderer"
   ],
   "extra_regressions": {
+    "top-default": {
+      "passed": 5,
+      "failed": 0,
+      "expected": 5
+    },
     "judge-salvage": {
       "passed": 9,
       "failed": 0,
@@ -118,8 +96,8 @@
     "webkit": {
       "provider_delay_ms": 2000,
       "other_tab_wait_ms": {
-        "batch_send": 2,
-        "batch_cancel": 2,
+        "batch_send": 3,
+        "batch_cancel": 3,
         "model_refresh": 2,
         "sync": 4
       },
@@ -145,13 +123,13 @@
     "chromium": {
       "provider_delay_ms": 3000,
       "other_tab_wait_ms": 2,
-      "batch_check_ms": 3411,
+      "batch_check_ms": 3412,
       "status_saved": true
     },
     "webkit": {
       "provider_delay_ms": 3000,
-      "other_tab_wait_ms": 3,
-      "batch_check_ms": 3413,
+      "other_tab_wait_ms": 2,
+      "batch_check_ms": 3415,
       "status_saved": true
     }
   },
@@ -241,19 +219,11 @@
       ]
     }
   },
-  "additional_candidate": "A judge output whose JSON is broken in one place is restored from the scores that can be read, and a summary returned as an object is shown as text",
+  "additional_candidate": "The model for the difference analysis and the combined answer defaults to the latest Anthropic flagship model",
   "candidate_files_sha256": {
-    "index.html": "e8a244c44b1d16e98484bcb1d31f06268103ee0f402c4e74c11b25db7c827a5e",
-    "app.js": "7b2d8c1fa89fee309fc81da449d3bd01dd409628933f3b0b418b636cabd8a7d8",
+    "index.html": "184cc52f0ed5f642a3bcaf5ce4fdfd7a9b137fe89f2b2a2a9317ceb23155b3f8",
+    "app.js": "6195a7bad152500870c65114b46c582035dd81161ab5900f62a8257ba89df32e",
     "backend.js": "dac050da6a25c8107d2b5acdb961192782a46c69e215f355b552bfb226b1274e",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "37512c8f911861d80bcedc971ca00d651138eae8",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
-    }
   }
 }
