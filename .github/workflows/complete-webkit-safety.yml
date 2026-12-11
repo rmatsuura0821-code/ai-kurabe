@@ -1,4 +1,4 @@
-name: Rerun reviewed safety finalizer with the keep-running-after-closing switch
+name: Rerun reviewed safety finalizer with the keep-running-after-closing switch (CSP-safe close check)
 on:
   push:
     branches: [main]

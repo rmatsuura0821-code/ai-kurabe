@@ -19,6 +19,15 @@ SEED = r"""async()=>{
 EXPORT = "async()=>{const d=await window.Kurabe.exportAll(false);return d.runs.map(r=>({id:r.id,items:r.results.map(x=>({text:x.text,error:x.error,bgId:x.bgId,bgDone:x.bgDone,bg:x.bg,notes:x.notes,usage:x.usage}))}));}"
 
 
+def wait_js(page, fn, timeout=30):
+    end = time.monotonic() + timeout
+    while True:
+        if page.evaluate(fn):
+            return
+        assert time.monotonic() < end, 'Timed out waiting for: ' + fn[:120]
+        time.sleep(0.1)
+
+
 def main():
     engines = sys.argv[1:] or ['chromium', 'webkit']
     server = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -63,7 +72,7 @@ def main():
                 ctx.route('**/*', route)
                 page = ctx.new_page(); errors = []; page.on('pageerror', lambda e: errors.append(str(e)))
                 page.goto(BASE + '__bg_init__'); page.evaluate(SEED)
-                page.goto(BASE); page.wait_for_function("document.querySelectorAll('#selectedBar .pick').length===1")
+                page.goto(BASE); wait_js(page, "()=>document.querySelectorAll('#selectedBar .pick').length===1")
                 page.locator('label.switch', has=page.locator('#searchToggle')).click()
                 assert not page.locator('#searchToggle').is_checked()
                 page.locator('#moreOpts summary').click()
@@ -86,10 +95,10 @@ def main():
                 time.sleep(1.0)
                 gets_before = st['gets']; st['release'] = True
                 page2 = ctx.new_page(); page2.on('pageerror', lambda e: errors.append(str(e)))
-                page2.goto(BASE); page2.wait_for_function("document.querySelectorAll('#selectedBar .pick').length===1")
+                page2.goto(BASE); wait_js(page2, "()=>document.querySelectorAll('#selectedBar .pick').length===1")
                 page2.locator('#historyBtn').click(); page2.locator('#runList .open').first.click()
-                page2.wait_for_function("document.querySelector('#results').textContent.includes('%s')" % ANSWER, timeout=30000)
-                page2.wait_for_function("document.querySelector('#status').textContent.includes('履歴に保存しました')", timeout=30000)
+                wait_js(page2, "()=>document.querySelector('#results').textContent.includes('%s')" % ANSWER)
+                wait_js(page2, "()=>document.querySelector('#status').textContent.includes('履歴に保存しました')")
                 final = page2.evaluate(EXPORT)
                 it = final[0]['items'][0]
                 assert it['text'] == ANSWER and it['bgDone'] is True and not it['error'], engine + ': final ' + json.dumps(final, ensure_ascii=False)[:400]
@@ -99,9 +108,9 @@ def main():
                 assert st['gets'] > gets_before, engine + ': the result was not fetched by its id'
                 assert set(st['blocked']) <= {'cdn.jsdelivr.net'}, engine + ': ' + json.dumps(st['blocked'])
                 assert not errors, errors
-                page2.reload(); page2.wait_for_function("document.querySelectorAll('#selectedBar .pick').length===1")
+                page2.reload(); wait_js(page2, "()=>document.querySelectorAll('#selectedBar .pick').length===1")
                 page2.locator('#historyBtn').click(); page2.locator('#runList .open').first.click()
-                page2.wait_for_function("document.querySelector('#results').textContent.includes('%s')" % ANSWER, timeout=30000)
+                wait_js(page2, "()=>document.querySelector('#results').textContent.includes('%s')" % ANSWER)
                 n = st['gets']; time.sleep(1.0)
                 assert st['gets'] == n and len(st['creates']) == 1, engine + ': a finished answer was fetched or sent again'
                 out[engine] = {'question_sent': len(st['creates']), 'cancelled': st['cancels'], 'fetched_by_id': True, 'saved_before_close': True, 'not_fetched_twice': True}
