@@ -1,7 +1,26 @@
 {
-  "source_commit": "1c920ad72203316f4be64f981104ccdaa957aec0",
-  "status": "candidate_not_applied",
-  "suites": {},
+  "source_commit": "799bbf551ca03f35ed057102989f27b660915097",
+  "status": "tests_passed_publication_pending",
+  "suites": {
+    "stream-recovery": {
+      "passed": 9,
+      "failed": 0,
+      "expected": 9,
+      "successful": true
+    },
+    "browser-safety": {
+      "passed": 40,
+      "failed": 0,
+      "expected": 40,
+      "successful": true
+    },
+    "data-safety": {
+      "passed": 16,
+      "failed": 0,
+      "expected": 16,
+      "successful": true
+    }
+  },
   "publication": {
     "status": "not_attempted"
   },
@@ -67,5 +86,165 @@
       "expected": 7
     }
   },
-  "error": "bg_close_check failed: \", line 61, in send\n    return await self._connection.wrap_api_call(\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/playwright/_impl/_connection.py\", line 528, in wrap_api_call\n    raise rewrite_error(error, f\"{parsed_st['apiName']}: {error}\") from None\nplaywright._impl._errors.Error: Page.wait_for_function: EvalError: Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an allowed source of script in the following Content Security Policy directive: \"script-src 'self' 'sha256-GRqTQiLptG6wuhtB52asFIQM5iVu0U4w9MQbYH/xszE=' https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js\".\n\n    at eval (<anonymous>)\n    at predicate (eval at evaluate (:234:30), <anonymous>:11:37)\n    at next (eval at evaluate (:234:30), <anonymous>:32:31)\n"
+  "bg_close": {
+    "chromium": {
+      "question_sent": 1,
+      "cancelled": 0,
+      "fetched_by_id": true,
+      "saved_before_close": true,
+      "not_fetched_twice": true
+    },
+    "webkit": {
+      "question_sent": 1,
+      "cancelled": 0,
+      "fetched_by_id": true,
+      "saved_before_close": true,
+      "not_fetched_twice": true
+    }
+  },
+  "lock_network": {
+    "chromium": {
+      "provider_delay_ms": 2000,
+      "other_tab_wait_ms": {
+        "batch_send": 2,
+        "batch_cancel": 1,
+        "model_refresh": 1,
+        "sync": 2
+      },
+      "no_self_wait": true,
+      "records_saved": true
+    },
+    "webkit": {
+      "provider_delay_ms": 2000,
+      "other_tab_wait_ms": {
+        "batch_send": 2,
+        "batch_cancel": 2,
+        "model_refresh": 2,
+        "sync": 2
+      },
+      "no_self_wait": true,
+      "records_saved": true
+    }
+  },
+  "judge_batch_fallback": {
+    "chromium": {
+      "batch_requests": 1,
+      "immediate_requests": 1,
+      "scored": true,
+      "fallback_note": true
+    },
+    "webkit": {
+      "batch_requests": 1,
+      "immediate_requests": 1,
+      "scored": true,
+      "fallback_note": true
+    }
+  },
+  "lock_wait": {
+    "chromium": {
+      "provider_delay_ms": 3000,
+      "other_tab_wait_ms": 2,
+      "batch_check_ms": 3410,
+      "status_saved": true
+    },
+    "webkit": {
+      "provider_delay_ms": 3000,
+      "other_tab_wait_ms": 2,
+      "batch_check_ms": 3410,
+      "status_saved": true
+    }
+  },
+  "image_block": {
+    "chromium": {
+      "markdown_libraries_loaded": true,
+      "answer_images_requested": 0,
+      "images_shown_as_links": 3,
+      "policy_blocks_other_sites": true
+    },
+    "webkit": {
+      "markdown_libraries_loaded": true,
+      "answer_images_requested": 0,
+      "images_shown_as_links": 3,
+      "policy_blocks_other_sites": true
+    }
+  },
+  "judge_retry": {
+    "chromium": {
+      "provider_calls": 7,
+      "cut_judge_retried_once": true,
+      "waits_until_visible": true,
+      "failed_retry_not_repeated": true,
+      "retry_failed_only_button": true
+    },
+    "webkit": {
+      "provider_calls": 7,
+      "cut_judge_retried_once": true,
+      "waits_until_visible": true,
+      "failed_retry_not_repeated": true,
+      "retry_failed_only_button": true
+    }
+  },
+  "broken_record": {
+    "chromium": {
+      "history_list_ok": true,
+      "trends_ok": true,
+      "broken_runs_open": true,
+      "broken_run_deleted": true
+    },
+    "webkit": {
+      "history_list_ok": true,
+      "trends_ok": true,
+      "broken_runs_open": true,
+      "broken_run_deleted": true
+    }
+  },
+  "judge_resume": {
+    "chromium": {
+      "provider_calls": 4,
+      "judge_retried_once": true,
+      "answer_retried_once": true,
+      "recent_or_non_batch_not_retried": true,
+      "failed_retry_not_repeated": true
+    },
+    "webkit": {
+      "provider_calls": 4,
+      "judge_retried_once": true,
+      "answer_retried_once": true,
+      "recent_or_non_batch_not_retried": true,
+      "failed_retry_not_repeated": true
+    }
+  },
+  "history_paging": {
+    "chromium": {
+      "rows": [
+        100,
+        200,
+        250
+      ],
+      "more_button": [
+        true,
+        true,
+        false
+      ]
+    },
+    "webkit": {
+      "rows": [
+        100,
+        200,
+        250
+      ],
+      "more_button": [
+        true,
+        true,
+        false
+      ]
+    }
+  },
+  "additional_candidate": "A switch to keep answers running after the browser is closed: OpenAI and Gemini in the background, Claude and Mistral as batches, results fetched from the history by id",
+  "candidate_files_sha256": {
+    "index.html": "5efa16ef249598c35d459be07762a70590a0e2150f6c38f2d50f57b1a8c349a0",
+    "app.js": "19eb9a5f81686270568638049cffcaed47d6ba088695fe9b92cc7545fac28c7d",
+    "backend.js": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
+    "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
+  }
 }

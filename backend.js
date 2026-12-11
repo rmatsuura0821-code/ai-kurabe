@@ -391,15 +391,16 @@ function openaiText(resp) {
 function openaiCancel(key, rid) {
   realFetch(`${BASE.openai}/v1/responses/${rid}/cancel`, {method: 'POST', headers: {Authorization: `Bearer ${key}`}}).catch(() => {});
 }
-async function* streamOpenAI(c, key, model, prompt, search = true, o = {}, deep = false, signal = null, base = null, flavor = 'openai') {
+async function* streamOpenAI(c, key, model, prompt, search = true, o = {}, deep = false, signal = null, base = null, flavor = 'openai', bg = false) {
   o = o || {};
   base = base || BASE.openai;
   const rpath = flavor === 'deepseek' ? `${base}/responses` : `${base}/v1/responses`;
   const cpath = flavor === 'deepseek' ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
   deep = deep && flavor === 'openai';
+  const useBg = deep || (bg && flavor === 'openai');   // バックグラウンド実行（ディープリサーチ、または「閉じても続ける」）
   const headers = {Authorization: `Bearer ${key}`};
   const body = {model, input: Array.isArray(prompt) ? asMsgs(prompt) : prompt, stream: true};
-  if (deep) { body.background = true; body.store = true; }
+  if (useBg) { body.background = true; body.store = true; }
   if (o.system) body.instructions = o.system;
   if (num(o.maxOut, true)) body.max_output_tokens = num(o.maxOut, true);
   if (num(o.temperature) != null) body.temperature = num(o.temperature);
@@ -448,14 +449,18 @@ async function* streamOpenAI(c, key, model, prompt, search = true, o = {}, deep 
         const label = stripUnsupported(body, msg + await errParam(r), OPENAI_OPTS);
         if (label) { yield {note: skipNote(label)}; continue; }
         if (body.tools && toolUnsupported(msg)) { delete body.tools; yield {note: NO_SEARCH_NOTE}; continue; }
-        if (deep && msg.toLowerCase().includes('background') && body.background) { delete body.background; yield {note: 'バックグラウンド実行に対応していないため、通常の実行に切り替えました'}; continue; }
+        if (useBg && msg.toLowerCase().includes('background') && body.background) { delete body.background; yield {note: 'バックグラウンド実行に対応していないため、通常の実行に切り替えました'}; continue; }
         firstErr = msg;
         break;
       }
       try {
         for await (const ev of sse(r)) {
           const t = ev.type || '';
-          if (['response.created', 'response.queued', 'response.in_progress'].includes(t)) st.rid = (ev.response || {}).id || st.rid;
+          if (['response.created', 'response.queued', 'response.in_progress'].includes(t)) {
+            st.rid = (ev.response || {}).id || st.rid;
+            // 画面を閉じても結果を取りに行けるよう、IDを先に画面へ知らせる（履歴に保存される）
+            if (bg && !deep && st.rid && body.background && !st.announced) { st.announced = true; yield {bg: st.rid}; }
+          }
           else if (t === 'response.output_text.delta') { st.emitted += ev.delta || ''; yield {t: ev.delta || ''}; }
           else if (t === 'response.reasoning_summary_text.delta') yield {th: ev.delta || ''};
           else if (t === 'response.reasoning_summary_part.added') yield {th: '\n\n'};
@@ -476,9 +481,9 @@ async function* streamOpenAI(c, key, model, prompt, search = true, o = {}, deep 
         }
       } catch (e) {
         if (e && e.name === 'AbortError') throw e;
-        if (!(deep && st.rid)) throw e;
+        if (!(useBg && st.rid)) throw e;
       }
-      if (deep && st.rid && !st.finished) {
+      if (useBg && st.rid && !st.finished) {
         yield {note: '接続が途中で切れたため、バックグラウンドの結果を取得しました'};
         let resp = {};
         for (let i = 0; i < 1440; i++) {
@@ -493,14 +498,14 @@ async function* streamOpenAI(c, key, model, prompt, search = true, o = {}, deep 
         const full = openaiText(resp);
         const rest = full.startsWith(st.emitted) ? full.slice(st.emitted.length) : (st.emitted ? '\n\n' : '') + full;
         if (rest) { st.emitted += rest; yield {t: rest}; }
-        if (['failed', 'cancelled'].includes(resp.status)) { st.finished = true; yield {error: ((resp.error || {}).message) || `調査が${resp.status}になりました`}; }
+        if (['failed', 'cancelled'].includes(resp.status)) { st.finished = true; yield {error: ((resp.error || {}).message) || `${deep ? '調査' : '実行'}が${resp.status}になりました`}; }
         else for (const x of finish(resp, '')) yield x;
       }
       if (sources.length) yield {sources};
       return;
     }
   } catch (e) {
-    if (deep && st.rid && !st.finished) openaiCancel(key, st.rid);
+    if (useBg && st.rid && !st.finished) openaiCancel(key, st.rid);
     throw e;
   }
   // 古いモデル向け: Chat Completions（Web検索なし）
@@ -886,6 +891,107 @@ async function* streamGeminiDeep(c, key, agent, prompt, o = {}, signal = null) {
   }
 }
 
+// ---------- 閉じても続ける（各社のバックグラウンド実行） ----------
+// OpenAI（background）とGemini（Interactions API の background）は、画面を閉じても各社のサーバーで実行が続く。
+// 実行IDを画面の履歴に保存しておき、開き直したときにIDで結果を取りに行く（質問を送り直さないので、二重に課金されない）
+async function* pollOpenAIBackground(c, key, rid, signal) {
+  const headers = {Authorization: `Bearer ${key}`};
+  let resp = {}, fails = 0;
+  for (let i = 0; i < 1440; i++) {
+    try {
+      const pr = await c.get(`${BASE.openai}/v1/responses/${encodeURIComponent(rid)}`, {headers});
+      if (pr.status === 404) { yield {error: 'バックグラウンドの結果が見つかりません（保存期間が過ぎたか、削除された可能性があります）'}; return; }
+      if (pr.status >= 400) { fails += 1; if (fails >= 6) { yield {error: await errMessage(pr)}; return; } resp = {}; }
+      else { resp = (await pr.json()) || {}; fails = 0; }
+    } catch (e) { if (e && e.name === 'AbortError') throw e; fails += 1; if (fails >= 6) throw e; resp = {}; }
+    if (resp.status && !['queued', 'in_progress'].includes(resp.status)) break;
+    yield {phase: 'thinking'};
+    await sleep(5000, signal);
+  }
+  if (!resp.status || ['queued', 'in_progress'].includes(resp.status)) { yield {error: '結果を取得できませんでした（時間内に終わりませんでした）。しばらくしてから履歴を開き直してください'}; return; }
+  const full = openaiText(resp);
+  if (full) yield {t: full};
+  const seen = new Set(), sources = [];
+  for (const item of resp.output || []) for (const part of item.content || []) for (const a of part.annotations || []) if (a.type === 'url_citation') addSource(seen, sources, a.url, a.title);
+  if (sources.length) yield {sources};
+  const u = resp.usage || {};
+  yield {usage: {in: u.input_tokens, out: u.output_tokens}};
+  const searches = (resp.output || []).filter(x => x.type === 'web_search_call').length;
+  if (searches) yield {searches};
+  if (resp.status === 'incomplete') { const reason = (resp.incomplete_details || {}).reason; yield {note: reason === 'max_output_tokens' ? LIMIT_NOTE : `途中で終了: ${reason}`}; }
+  if (['failed', 'cancelled'].includes(resp.status)) yield {error: ((resp.error || {}).message) || `実行が${resp.status}になりました`};
+}
+async function* pollGeminiBackground(c, key, iid, signal) {
+  const headers = {'x-goog-api-key': key};
+  let it = {}, fails = 0;
+  for (let i = 0; i < 1440; i++) {
+    try {
+      const pr = await c.get(`${BASE.gemini}/v1beta/interactions/${encodeURIComponent(iid)}`, {headers});
+      if (pr.status === 404) { yield {error: 'バックグラウンドの結果が見つかりません（保存期間が過ぎたか、削除された可能性があります）'}; return; }
+      if (pr.status >= 400) { fails += 1; if (fails >= 6) { yield {error: await errMessage(pr)}; return; } it = {}; }
+      else { it = (await pr.json()) || {}; fails = 0; }
+    } catch (e) { if (e && e.name === 'AbortError') throw e; fails += 1; if (fails >= 6) throw e; it = {}; }
+    if (it.status && !['queued', 'in_progress'].includes(it.status)) break;
+    yield {phase: 'thinking'};
+    await sleep(5000, signal);
+  }
+  const status = it.status;
+  if (!status || ['queued', 'in_progress'].includes(status)) { yield {error: '結果を取得できませんでした（時間内に終わりませんでした）。しばらくしてから履歴を開き直してください'}; return; }
+  const outs = (it.steps || []).filter(s => s.type === 'model_output');
+  let text = outs.map(s => (s.content || []).filter(p => p.type === 'text').map(p => p.text || '').join('')).join('');
+  if (!text) text = it.output_text || '';
+  if (text) yield {t: text};
+  const seen = new Set(), sources = [];
+  urls(outs, seen, sources);
+  if (sources.length) yield {sources};
+  const u = it.usage || {};
+  if (Object.keys(u).length) {
+    yield {usage: {in: u.total_input_tokens, out: (u.total_output_tokens || 0) + (u.total_thought_tokens || 0)}};
+    for (const g of u.grounding_tool_count || []) if (g.type === 'google_search' && g.count) yield {searches: g.count};
+  }
+  if (status === 'failed' || status === 'cancelled') {
+    const errs = it.errors || (it.error ? [it.error] : []);
+    const detail = errs.map(e => isObj(e) ? String(e.message || JSON.stringify(e)) : String(e)).join('; ');
+    yield {error: detail ? `実行が失敗しました: ${detail}` : `実行が${status}になりました`};
+  } else if (status === 'incomplete') yield {note: LIMIT_NOTE};
+}
+async function* streamGeminiBg(c, key, model, prompt, search = true, o = {}, signal = null) {
+  o = o || {};
+  const headers = {'x-goog-api-key': key};
+  const text = flatText(prompt);
+  const body = {model, input: o.system ? o.system + '\n\n' + text : text, background: true, store: true};
+  if (search) body.tools = [{type: 'google_search'}];
+  let iid = null, why = '';
+  for (let a = 0; a < 3 && !iid; a++) {
+    const r = await c.post(`${BASE.gemini}/v1beta/interactions`, {headers, json: body});
+    if (r.status >= 400) {
+      const msg = await errMessage(r);
+      if (body.tools && toolUnsupported(msg)) { delete body.tools; yield {note: NO_SEARCH_NOTE}; continue; }
+      why = msg; break;
+    }
+    iid = ((await r.json()) || {}).id || null;
+    if (!iid) why = 'IDが返りませんでした';
+    break;
+  }
+  if (!iid) {
+    yield {note: `バックグラウンド実行を始められなかったため、通常の実行に切り替えました（${why}）。このまま閉じると途中で切れます`};
+    yield* streamGemini(c, key, model, prompt, search, o);
+    return;
+  }
+  yield {bg: iid};
+  yield {note: 'バックグラウンド実行のため、詳細設定（思考の深さ・温度など）は反映されません'};
+  try { yield* pollGeminiBackground(c, key, iid, signal); }
+  catch (e) {
+    if (e && e.name === 'AbortError') realFetch(`${BASE.gemini}/v1beta/interactions/${encodeURIComponent(iid)}/cancel`, {method: 'POST', headers}).catch(() => {});
+    throw e;
+  }
+}
+async function* resumeBackground(c, key, provider, id, signal) {
+  if (typeof id !== 'string' || !id || id.length > 200) { yield {error: '結果のIDが不正です'}; return; }
+  if (provider === 'openai') yield* pollOpenAIBackground(c, key, id, signal);
+  else if (provider === 'gemini') yield* pollGeminiBackground(c, key, id, signal);
+  else yield {error: 'この会社はバックグラウンド実行に対応していません'};
+}
 async function* streamMistral(c, key, model, prompt, search = true, o = {}) {
   o = o || {};
   const headers = {Authorization: `Bearer ${key}`, Accept: 'text/event-stream'};
@@ -995,7 +1101,10 @@ function ask(body, signal) {
           const pr = (body.history && body.history.length) ? body.history.concat([{role: 'user', content: body.prompt}]) : body.prompt;
           const o = body.options || {};
           let gen;
-          if (body.deep && body.provider === 'gemini') gen = streamGeminiDeep(c2, key, body.model, pr, o, signal);
+          if (body.resume) gen = resumeBackground(c2, key, body.provider, body.resume, signal);
+          else if (body.bg && !body.deep && body.provider === 'openai') gen = streamOpenAI(c2, key, body.model, pr, body.search !== false, o, false, signal, null, 'openai', true);
+          else if (body.bg && !body.deep && body.provider === 'gemini') gen = streamGeminiBg(c2, key, body.model, pr, body.search !== false, o, signal);
+          else if (body.deep && body.provider === 'gemini') gen = streamGeminiDeep(c2, key, body.model, pr, o, signal);
           else if (body.deep) {
             gen = STREAMERS[body.provider](c2, key, body.model, pr, true, deepOptions(body.provider, o), true, signal);
             if (body.provider === 'anthropic') push({note: CLAUDE_DEEP_NOTE});

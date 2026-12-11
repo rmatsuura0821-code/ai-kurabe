@@ -632,10 +632,16 @@ function toggle(id) {
 $('#trendsBtn').onclick = () => toggle('#trends');
 $('#deepToggle').onchange = e => {
   $('#deepNote').hidden = !e.target.checked;
+  if (e.target.checked) { $('#bgToggle').checked = false; $('#bgNote').hidden = true; }
   if (e.target.checked) $('#searchToggle').checked = true;   // ディープリサーチは検索が前提
+};
+$('#bgToggle').onchange = e => {
+  $('#bgNote').hidden = !e.target.checked;
+  if (e.target.checked) { $('#batchToggle').checked = false; $('#batchNote').hidden = true; $('#deepToggle').checked = false; $('#deepNote').hidden = true; }
 };
 $('#batchToggle').onchange = e => {
   $('#batchNote').hidden = !e.target.checked;
+  if (e.target.checked) { $('#bgToggle').checked = false; $('#bgNote').hidden = true; }
   if (e.target.checked && $('#deepToggle').checked) { $('#deepToggle').checked = false; $('#deepNote').hidden = true; }
 };
 $('#deepToggle').addEventListener('change', e => { if (e.target.checked && $('#batchToggle').checked) { $('#batchToggle').checked = false; $('#batchNote').hidden = true; } });
@@ -748,7 +754,7 @@ function historyFor(item, u) {
 async function runOne(u, signal) {
   const item = PARENT.get(u) || u, {body, meta} = EL.get(u);
   const isSub = u !== item;
-  u.pending=false;delete u.batchId;
+  u.pending=false;delete u.batchId;delete u.bgId;delete u.bgDone;
   u.text = ''; u.error = null; u.notes = []; u.usage = null; u.seconds = null; u.thinking = false;
   u.searches = 0; u.sources = []; u.thoughts = ''; u._tp = 0; if (u.search == null) u.search = $('#searchToggle').checked;
   if (item.deep) u.search = true;
@@ -761,7 +767,7 @@ async function runOne(u, signal) {
     const r = await fetch(API + '/api/ask', {method: 'POST', signal, credentials: 'same-origin',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({provider: item.provider, model: item.model, prompt: isSub ? u.sent : currentRun.prompt,
-        history: isSub ? historyFor(item, u) : [], search: u.search, deep: !!item.deep, options: optionsFor(item.provider)})});
+        history: isSub ? historyFor(item, u) : [], search: u.search, deep: !!item.deep, bg: !!item.bg && !isSub, options: optionsFor(item.provider)})});
     if (!r.ok) { let m = `HTTP ${r.status}`; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = '';
@@ -780,6 +786,7 @@ async function runOne(u, signal) {
         if (ev.note) u.notes.push(ev.note);
         if (ev.error) u.error = ev.error;
         if(ev.done){u.seconds=ev.seconds;streamComplete=true;}
+        if (ev.bg) { u.bgId = ev.bg; saveCurrent(currentRun).catch(() => {}); }   // 実行IDを先に履歴へ保存する（閉じても、開き直せば結果を取りに行ける）
         if (ev.ping != null && !u.text) {
           const el = body.querySelector('.elapsed') || body.appendChild(Object.assign(document.createElement('span'), {className: 'muted elapsed'}));
           el.textContent = ev.ping >= 120 ? `（${Math.floor(ev.ping / 60)}分${ev.ping % 60}秒経過）` : `（${ev.ping}秒経過）`;
@@ -805,6 +812,7 @@ async function runOne(u, signal) {
         body.innerHTML = md(u.text) + '<span class="spin"></span>';
       }
     }
+    if (u.bgId && streamComplete && !(u.error && BG_CUT.test(u.error))) u.bgDone = true;
     if(!streamComplete)throw Error('完了通知の前に通信が終了しました。途中の回答です。');
   } catch (e) {
     u.error = signal.aborted ? '停止しました'
@@ -812,6 +820,7 @@ async function runOne(u, signal) {
         ? `通信が途中で切れました（${e.message}）。「再実行」で答え直せます。`
         : e.message;
   }
+  if (u.bgId && !u.bgDone && !signal.aborted && u.error && BG_CUT.test(u.error)) await resumeBgUnit(u, signal);   // 画面は開いたまま通信だけ切れたとき（iPhoneで画面が消えたときなど）
   delete u._tp;
   paintResult(u);
 }
@@ -826,6 +835,8 @@ async function runPool(units, signal, onDone) {
 // ---------- あとで安く（各社のバッチ処理） ----------
 // 急がない質問・評価を各社のバッチに送る（約半額）。結果は画面を開いているときに受け取って反映する
 const BATCH_PROVS = ['openai', 'anthropic', 'gemini', 'mistral'];
+// 「閉じても続ける」: OpenAI・Geminiは各社のバックグラウンド実行、Claude・Mistralはバッチ。Grok・DeepSeekは対応する仕組みがない
+const BG_NATIVE = ['openai', 'gemini'], BG_BATCH = ['anthropic', 'mistral'];
 function hasPending(run) {
   return !!run && (run.items.some(it => it.pending) || !!(run.judge && run.judge.judges.some(j => j.pending)));
 }
@@ -844,10 +855,10 @@ function applyEvents(u, events) {
   }
 }
 // 回答をバッチで送る。すぐに実行するもの（バッチ非対応の会社・送信失敗）を返す
-async function submitAnswerBatch(run) {
+async function submitAnswerBatch(run, only) {
   const search = $('#searchToggle').checked;
   run.items.forEach(it => { it.search = search; it.at = Date.now(); it.opt = optLabel(it.provider); it.notes = []; it.text = ''; });
-  const cand = run.items.filter(it => BATCH_PROVS.includes(it.provider));
+  const cand = run.items.filter(it => BATCH_PROVS.includes(it.provider) && (!only || only.includes(it.provider)));
   if (!cand.length) return run.items;
   $('#status').textContent = 'バッチで送信しています…';
   await saveCurrent(run);
@@ -855,7 +866,7 @@ async function submitAnswerBatch(run) {
   let r;
   try {
     r = await api('/api/batch', {method: 'POST', body: JSON.stringify({run_id: run.id, kind: 'answer', items: run.items.map((it, i) => ({
-      key: String(i), provider: it.provider, model: it.model, prompt: run.prompt, search, options: optionsFor(it.provider)}))})});
+      key: String(i), provider: it.provider, model: it.model, prompt: run.prompt, search, options: optionsFor(it.provider)})).filter(x => !only || only.includes(x.provider))})});
   } catch (e) {
     run.items.forEach(it => it.notes.push('バッチで送れなかったため、すぐに実行しました'));
     return run.items;
@@ -933,8 +944,8 @@ function askConfirm(msg, okLabel = '実行する') {
 
 // ---------- 実行 ----------
 let currentRun = null;
-const pickUnit = u => { const {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry}=u;
-  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry}; };
+const pickUnit = u => { const {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry,bg,bgId,bgDone}=u;
+  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry,bg,bgId,bgDone}; };
 const serItem = it => ({...pickUnit(it), deep: !!it.deep, follow: (it.follow || []).map(pickUnit)});
 const saveQueues=new WeakMap();
 function saveCurrent(run=currentRun){if(!run)return Promise.resolve();const next=(saveQueues.get(run)||Promise.resolve()).catch(()=>{}).then(()=>saveCurrentImpl(run));saveQueues.set(run,next);return next;}
@@ -983,7 +994,13 @@ async function runAllImpl() {
   controller = new AbortController();
   $('#runBtn').disabled = true; $('#stopBtn').disabled = false;
   let now = items;
+  const bgOn = !deep && !$('#batchToggle').checked && $('#bgToggle').checked;
+  if (bgOn) items.forEach(it => {
+    if (BG_NATIVE.includes(it.provider)) it.bg = true;
+    else if (!BG_BATCH.includes(it.provider)) it._skipNote = `${LABEL[it.provider]}には閉じても続ける仕組みがないため、通常どおり実行します（実行中にブラウザを閉じると途中で切れます）`;
+  });
   if (!deep && $('#batchToggle').checked) now = await submitAnswerBatch(currentRun);
+  else if (bgOn) now = await submitAnswerBatch(currentRun, BG_BATCH);
   let done = 0; $('#status').textContent = now.length ? `0 / ${now.length}` : '';
   await saveCurrent(currentRun);
   await runPool(now,controller.signal,()=>{$('#status').textContent=`${++done} / ${now.length}`;saveCurrent(currentRun).catch(e=>{$('#status').textContent='途中保存に失敗: '+e.message;});});
@@ -1243,6 +1260,47 @@ async function reparseSavedJudge() {
   $('#jStatus').textContent = `${repaired}人分の保存済み採点を再解析しました（APIへの再送信なし）`;
 }
 
+// ---------- 閉じても続ける：各社のバックグラウンド実行の結果を、IDで取りに行く ----------
+// 質問は送り直さない（二重に課金されない）。結果が出ていなければ、出るまで待つ（「停止」で待つのをやめても、実行は続く）
+const BG_CUT = /load failed|failed to fetch|networkerror|network error|接続エラー|通信が途中で切れました|完了通知の前/i;
+const bgResumable = u => !!(u && u.bgId && !u.bgDone && (!u.error || BG_CUT.test(u.error)));
+const bgItems = run => run && run.id && Array.isArray(run.items) ? run.items.filter(it => it && !it.deep && bgResumable(it)) : [];
+async function resumeBgUnit(u, signal) {
+  const item = PARENT.get(u) || u, el = EL.get(u);
+  u.error = null; u.text = ''; u.sources = []; u.thoughts = '';
+  u.notes = (Array.isArray(u.notes) ? u.notes : []).filter(n => !/バックグラウンド/.test(n));
+  if (el) el.body.innerHTML = '<span class="spin"></span> <span class="muted">バックグラウンドの結果を取得しています…</span>';
+  let complete = false, failure = '';
+  try {
+    await askStream({provider: item.provider, model: item.model, resume: u.bgId}, signal, ev => {
+      if (ev.t) u.text += ev.t;
+      if (ev.usage) u.usage = ev.usage;
+      if (ev.note) u.notes.push(ev.note);
+      if (ev.error) u.error = ev.error;
+      if (ev.searches) u.searches = ev.searches;
+      if (ev.sources) u.sources = ev.sources;
+      if (ev.done) complete = true;
+    });
+  } catch (e) { failure = e.message || String(e); }
+  if (complete && !(u.error && BG_CUT.test(u.error))) { u.bgDone = true; u.notes.push('閉じても続ける機能で、バックグラウンドの結果を取得しました'); }
+  else if (signal && signal.aborted) { u.error = null; u.notes.push('取得を中断しました（バックグラウンドの実行は続いています。履歴を開き直すと取得できます）'); }
+  else u.error = `通信が途中で切れました（${failure || u.error || '不明'}）。バックグラウンドの実行は続いています。履歴を開き直すと結果を取得します`;
+  paintResult(u);
+}
+async function resumeBg(...args){return exclusiveOperation(resumeBgImpl,args);}
+async function resumeBgImpl(run) {
+  if (!run || run !== currentRun) return;
+  const items = bgItems(run);
+  if (!items.length) return;
+  controller = new AbortController();
+  $('#runBtn').disabled = true; $('#stopBtn').disabled = false;
+  $('#status').textContent = `バックグラウンドで実行していた回答${items.length}件の結果を取得しています…（停止しても実行は続きます）`;
+  await Promise.all(items.map(async u => { await resumeBgUnit(u, controller.signal); saveCurrent(run).catch(() => {}); }));
+  await saveCurrent(run);
+  const left = bgItems(run).length;
+  $('#status').textContent = left ? `${items.length - left}件の結果を取得しました（${left}件は、まだ届いていません） ・ 履歴に保存しました` : `バックグラウンドの結果${items.length}件を取得しました ・ 履歴に保存しました`;
+  renderAfter();
+}
 // ---------- あとで安く：すぐに実行する分（Grok・DeepSeekなど）が、画面を閉じて途中で切れたときのやり直し ----------
 // 次に履歴を開いたときに、1件につき1回だけ自動でやり直す（切れる前の分と合わせて、二重に課金されることがある）
 const CUT_RE = /load failed|failed to fetch|networkerror|通信が途中で切れました|完了通知の前に通信が終了/i;
@@ -1255,7 +1313,7 @@ function cutUnit(u, done, startedAt) {
 }
 function interruptedItems(run) {
   if (!run || !run.id || !Array.isArray(run.items) || !run.items.some(it => it && it.batch)) return [];
-  return run.items.filter(it => it && !it.deep && !(it.follow || []).length && cutUnit(it, !!(it.text && it.text.trim()), it.at || run.at));
+  return run.items.filter(it => it && !it.deep && !it.bgId && !(it.follow || []).length && cutUnit(it, !!(it.text && it.text.trim()), it.at || run.at));
 }
 function interruptedJudges(run) {
   const J = run && run.judge;
@@ -1654,7 +1712,8 @@ async function openRun(id){if(operationBusy){$('#status').textContent='処理中
   $('#status').textContent = `履歴を表示中（${new Date(r.at * 1000).toLocaleString('ja-JP')}）`;
   renderAfter();
   if (hasPending(currentRun)) checkBatches(currentRun);
-  if (interruptedItems(currentRun).length || interruptedJudges(currentRun).length) resumeInterrupted(currentRun);
+  const afterBg = () => { if (interruptedItems(currentRun).length || interruptedJudges(currentRun).length) resumeInterrupted(currentRun); };
+  if (bgItems(currentRun).length) resumeBg(currentRun).then(afterBg, afterBg); else afterBg();
 }
 
 // ---------- 比べたあとのパネル ----------

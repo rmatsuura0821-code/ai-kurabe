@@ -190,6 +190,11 @@
             <span class="track" aria-hidden="true"><span class="knob"></span></span>
             <span>あとで安く</span>
           </label>
+          <label class="switch" title="ブラウザを閉じても、各社のサーバーで実行を続けます。履歴を開くと結果を取得して表示します">
+            <input type="checkbox" id="bgToggle" role="switch" data-testid="toggle-bg">
+            <span class="track" aria-hidden="true"><span class="knob"></span></span>
+            <span>閉じても続ける</span>
+          </label>
           <label class="muted" title="同じモデルに同じ質問を複数回送り、回答のブレを比べます">実行回数 <select id="repeatSel" data-testid="select-repeat"><option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
         </div>
       </details>
@@ -197,6 +202,7 @@
     </div>
     <p class="reco small" id="reco" hidden data-testid="text-reco"></p>
     <p class="muted small deepnote" id="batchNote" hidden>あとで安く：OpenAI・Claude・Gemini・Mistralは各社のバッチ処理で送り、料金が約半額になります（Web検索も使えます）。結果は数分〜最大24時間後に各社に用意され、このページを開いているときに自動で受け取ります。送ったあとはページを閉じても大丈夫で、次に開いたときに反映されます（同期していれば、MacとiPhoneのどちらで開いても受け取れます）。Grokは割引が2割と小さく、DeepSeekにはバッチがないため、この2社はすぐに実行します（DeepSeekは平日の日本時間10〜13時・15〜19時以外なら自動で半額です）。</p>
+    <p class="muted small deepnote" id="bgNote" hidden>閉じても続ける：OpenAIとGeminiは、各社のサーバーで実行を続ける機能で送ります。ブラウザを閉じても止まらず、履歴を開くと結果を取得して表示します（結果は各社のサーバーに一定期間保存されます。Geminiは7日間です。Geminiは詳細設定の一部が反映されません）。ClaudeとMistralは各社のバッチ処理に回します（約半額・結果は数分〜最大24時間後）。GrokとDeepSeekにはこの仕組みがないため、通常どおりすぐに実行します（実行中に閉じると途中で切れます）。質問を送った直後に閉じると、取得できないことがあります。</p>
     <p class="small batchinfo" id="batchInfo" hidden data-testid="text-batch-info"></p>
     <p class="muted small deepnote" id="deepNote" hidden>ディープリサーチ：OpenAIは選んだモデルを最大の思考＋検索でバックグラウンド実行、Geminiは専用の Deep Research エージェント（1回の実行につき1つ）、ClaudeはAPIに専用機能がないため最大の努力レベル＋検索無制限＋ページ読み取りで代用します。Grok・DeepSeek・Mistralも専用機能がないため、最大の思考＋Web検索で代用します。1モデルあたり数分〜数十分、料金は数百円〜千円程度かかることがあります。実行中はこのページを閉じないでください。</p>
   </div>
@@ -209,8 +215,8 @@
   <section id="judge" class="panel judge" hidden data-testid="section-judge"></section>
   <section id="synth" class="panel" hidden data-testid="section-synth"></section>
 </main>
-<script src="./backend.js?v=20261206-safety12"></script>
-<script src="./app.js?v=20261211-top1"></script>
+<script src="./backend.js?v=20261212-bg1"></script>
+<script src="./app.js?v=20261212-bg1"></script>
 <script src="./extras.js?v=20261130-safety"></script>
 </body>
 </html>
