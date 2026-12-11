@@ -1049,8 +1049,10 @@ function judgePrompt(prompt, answers, cfg) {
   });
   return lines.join('\n');
 }
+const SALVAGE_NOTE = '出力の形式が一部崩れていたため、読み取れた点数とコメントから採点を復元しました（崩れた箇所のコメントは欠けている場合があります）';
 function parseJudge(text) {
   if (typeof text !== 'string' || text.length > 2000000) return null;
+  let parsedAnswers = false;
   const candidates = [];
   const stack = []; let quoted = false, escaped = false;
   for (let i = 0; i < text.length; i++) {
@@ -1072,6 +1074,7 @@ function parseJudge(text) {
     try {
       const j = JSON.parse(candidates[i]);
       if (!j || !j.answers || typeof j.answers !== 'object' || Array.isArray(j.answers)) continue;
+      parsedAnswers = true;
       const entries = Object.entries(j.answers);
       if (!entries.length || !entries.every(([k,v]) => /^[A-Z]$/.test(k) && v && typeof v === 'object' && !Array.isArray(v) &&
           ['accuracy','instruction','coverage','clarity','usefulness','overall'].every(c => v[c] == null ||
@@ -1081,7 +1084,54 @@ function parseJudge(text) {
       return j;
     } catch {}
   }
-  return null;
+  return parsedAnswers ? null : salvageJudge(text);
+}
+// 小さいモデルの出力は、JSONが1か所だけ壊れていることがある（引用符の抜け・余計な記号など）。
+// 形式が正しいJSONが1つも読めなかったときに限り、各回答の点数を1つずつ拾って採点を復元する。
+// 点数は数字として読み取れたものだけを使い、総合点（overall）が読めない回答が1つでもあれば復元しない。出力が途中で切れているときも復元しない。
+function salvageJudge(text) {
+  const body = text.trim().replace(/```\s*$/, '').trim();
+  if (!body.endsWith('}')) return null;
+  const a0 = body.search(/"answers"\s*:\s*\{/);
+  if (a0 < 0) return null;
+  const rk = body.lastIndexOf('"ranking"');
+  const area = body.slice(a0, rk > a0 ? rk : body.length);
+  const heads = [...area.matchAll(/"([A-Z])"\s*:\s*\{/g)];
+  if (!heads.length) return null;
+  const str = s => { try { return JSON.parse('"' + s.replace(/\r/g, '').replace(/\n/g, '\\n') + '"'); } catch { return s; } };
+  const answers = {};
+  for (let i = 0; i < heads.length; i++) {
+    const key = heads[i][1];
+    if (Object.hasOwn(answers, key)) return null;
+    const block = area.slice(heads[i].index + heads[i][0].length, i + 1 < heads.length ? heads[i + 1].index : area.length);
+    const v = {};
+    for (const c of ['accuracy','instruction','coverage','clarity','usefulness','overall']) {
+      const m = new RegExp('"' + c + '"\\s*:\\s*"?(-?\\d+(?:\\.\\d+)?)').exec(block);
+      if (m) v[c] = Number(m[1]);
+    }
+    if (v.overall == null) return null;
+    for (const c of ['good', 'bad']) {
+      const m = new RegExp('"' + c + '"\\s*:\\s*"?((?:[^"\\\\]|\\\\.)*)').exec(block);
+      v[c] = m ? str(m[1].trim()) : '';
+    }
+    answers[key] = v;
+  }
+  let ranking;
+  if (rk > a0) {
+    const r = /"ranking"\s*:\s*\[([^\]]*)\]/.exec(body.slice(rk));
+    if (r) {
+      ranking = [...new Set([...r[1].matchAll(/"([A-Z])"/g)].map(m => m[1]))];
+      if (!ranking.every(k => Object.hasOwn(answers, k))) return null;
+    }
+  }
+  let summary = '';
+  const sk = body.lastIndexOf('"summary"');
+  if (sk > a0) {
+    const rest = body.slice(sk + 9).replace(/^\s*:\s*/, '');
+    if (rest.startsWith('"')) { const m = /^"((?:[^"\\]|\\.)*)"/.exec(rest); if (m) summary = str(m[1]); }
+    else if (rest.startsWith('{')) summary = [...rest.matchAll(/:\s*"((?:[^"\\]|\\.)*)"/g)].map(m => str(m[1])).join('\n');
+  }
+  return {answers, ranking, summary, salvaged: true};
 }
 const sc=v=>{if(v==null||v===''||typeof v==='boolean')return null;const n=Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : null; };
 
@@ -1411,13 +1461,15 @@ function finishJudge(J, j) {
       j.scores = {};
       j.perm.forEach((ai, pos) => { const s = parsed.answers[letter(pos)]; if (s) j.scores[ai] = s; });
       j.ranking = (parsed.ranking || []).map(L => j.perm[L.charCodeAt(0) - 65]).filter(x => x != null);
-      j.summary = parsed.summary || '';
+      const sm = parsed.summary;   // 総評が文字ではなく {見出し: 文章} の形で返ってくるモデルがある
+      j.summary = typeof sm === 'string' ? sm : (sm && typeof sm === 'object' && !Array.isArray(sm)) ? Object.values(sm).filter(x => typeof x === 'string').join('\n') : '';
       // コメント中の「回答A」などをモデル名に置き換える
       const nameOf = L => { const ai = j.perm[L.charCodeAt(0) - 65]; const x = answers[ai]; return x ? `「${aName(x)}」` : '回答' + L; };
       const fix = t => String(t || '').replace(/回答\s?([A-Z])(?![A-Za-z])/g, (_, L) => nameOf(L));
       j.summary = fix(j.summary);
       Object.values(j.scores).forEach(s => { s.good = fix(s.good); s.bad = fix(s.bad); });
       j.text = '';  // 解析できたら生の出力は保存しない
+      if (parsed.salvaged) j.notes = [...new Set([...(Array.isArray(j.notes) ? j.notes : []), SALVAGE_NOTE])];
     } else if (!j.error) j.error = '採点結果を読み取れませんでした（出力の形式が想定と違います）';
   }
 }
