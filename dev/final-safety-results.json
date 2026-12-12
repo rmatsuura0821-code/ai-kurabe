@@ -1,6 +1,6 @@
 {
-  "source_commit": "799bbf551ca03f35ed057102989f27b660915097",
-  "status": "complete",
+  "source_commit": "4856bb1e7cca9f10ff9f1013f950d3870314cc58",
+  "status": "tests_passed_publication_pending",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,34 +22,7 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "5efa16ef249598c35d459be07762a70590a0e2150f6c38f2d50f57b1a8c349a0",
-        "checkout_sha256": "5efa16ef249598c35d459be07762a70590a0e2150f6c38f2d50f57b1a8c349a0"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "19eb9a5f81686270568638049cffcaed47d6ba088695fe9b92cc7545fac28c7d",
-        "checkout_sha256": "19eb9a5f81686270568638049cffcaed47d6ba088695fe9b92cc7545fac28c7d"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
-        "checkout_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
@@ -57,6 +30,11 @@
     "Browser suite blocks CDN scripts and tests the fallback renderer"
   ],
   "extra_regressions": {
+    "error-copy": {
+      "passed": 8,
+      "failed": 0,
+      "expected": 8
+    },
     "background": {
       "passed": 21,
       "failed": 0,
@@ -135,7 +113,7 @@
       "other_tab_wait_ms": {
         "batch_send": 2,
         "batch_cancel": 1,
-        "model_refresh": 1,
+        "model_refresh": 2,
         "sync": 2
       },
       "no_self_wait": true,
@@ -147,7 +125,7 @@
         "batch_send": 2,
         "batch_cancel": 2,
         "model_refresh": 2,
-        "sync": 2
+        "sync": 3
       },
       "no_self_wait": true,
       "records_saved": true
@@ -176,8 +154,8 @@
     },
     "webkit": {
       "provider_delay_ms": 3000,
-      "other_tab_wait_ms": 2,
-      "batch_check_ms": 3410,
+      "other_tab_wait_ms": 3,
+      "batch_check_ms": 3429,
       "status_saved": true
     }
   },
@@ -267,19 +245,11 @@
       ]
     }
   },
-  "additional_candidate": "A switch to keep answers running after the browser is closed: OpenAI and Gemini in the background, Claude and Mistral as batches, results fetched from the history by id",
+  "additional_candidate": "A copy-error button on every answer card and a copy-diagnostics button, so errors can be pasted into the chat",
   "candidate_files_sha256": {
-    "index.html": "5efa16ef249598c35d459be07762a70590a0e2150f6c38f2d50f57b1a8c349a0",
-    "app.js": "19eb9a5f81686270568638049cffcaed47d6ba088695fe9b92cc7545fac28c7d",
+    "index.html": "871fe7dab679b75778b177b19edec2d87ae40f829f7f6347d6f5723f64bbf9f7",
+    "app.js": "94ba084f4df05d427b2e8351acab2617c7b2d25736079441c4e34ba800d51076",
     "backend.js": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "128a88c71021cdc8efabd644cba044014be78810",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
-    }
   }
 }

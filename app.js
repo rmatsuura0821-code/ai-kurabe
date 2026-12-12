@@ -706,6 +706,106 @@ function makeCard(item) {
   },[]);
   return c;
 }
+// ---------- エラーをコピー（このチャットに貼って、直してもらうため） ----------
+// APIキーは含めない。キーに見える文字列は *** に置き換える
+const KD_ERRORS = [];
+function kdNoteError(kind, msg) {
+  KD_ERRORS.push({at: Date.now(), kind, msg: String(msg == null ? '' : msg).slice(0, 400)});
+  if (KD_ERRORS.length > 20) KD_ERRORS.shift();
+}
+window.addEventListener('error', e => kdNoteError('画面のエラー', `${e.message || ''}${e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno || 0})` : ''}`));
+window.addEventListener('unhandledrejection', e => kdNoteError('未処理のエラー', (e.reason && e.reason.message) || e.reason));
+const kdMask = s => String(s)
+  .replace(/Bearer\s+\S+/gi, 'Bearer ***')
+  .replace(/(api[-_ ]?key|authorization|token)(["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, '$1$2***')
+  .replace(/\b(?:sk-|xai-|AIza|key-)[A-Za-z0-9_-]{6,}/g, '***')
+  .replace(/\b[A-Za-z0-9]{32,}\b/g, '***');
+function kdUnitLines(label, u) {
+  const out = [`■ ${label}`, `  エラー: ${u.error}`];
+  if (u.notes && u.notes.length) out.push(`  注記: ${u.notes.join(' / ')}`);
+  const meta = [];
+  if (u.seconds != null) meta.push(`${u.seconds}秒`);
+  if (u.usage && (u.usage.in != null || u.usage.out != null)) meta.push(`入力${u.usage.in ?? '?'}・出力${u.usage.out ?? '?'}トークン`);
+  if (u.search === false) meta.push('検索なし'); else if (u.searches) meta.push(`検索${u.searches}回`);
+  if (u.pending) meta.push('バッチ処理中');
+  if (u.bgId) meta.push(`バックグラウンド実行ID: ${u.bgId}（${u.bgDone ? '取得済み' : '未取得'}）`);
+  if (u.text && u.text.trim()) meta.push(`途中までの回答${u.text.trim().length}文字`);
+  if (u.opt) meta.push(`設定: ${u.opt}`);
+  if (meta.length) out.push(`  状況: ${meta.join(' ・ ')}`);
+  return out;
+}
+function kdReport(onlyItem) {
+  const L = [], at = new Date();
+  L.push('【ai-kurabe 診断情報】');
+  L.push(`日時: ${at.toLocaleString('ja-JP')}（${at.toISOString()}）`);
+  const vers = [...document.scripts].map(s => /\/(app|backend|extras)\.js\?v=([\w.-]+)/.exec(s.src || '')).filter(Boolean).map(m => `${m[1]}.js ${m[2]}`);
+  L.push(`版: ${vers.join(' / ') || '不明'}`);
+  L.push(`ブラウザ: ${navigator.userAgent}`);
+  L.push(`画面幅: ${window.innerWidth}px ・ 通信: ${navigator.onLine === false ? 'オフライン' : 'オンライン'}`);
+  const sw = [['searchToggle', 'Web検索'], ['deepToggle', 'ディープリサーチ'], ['batchToggle', 'あとで安く'], ['bgToggle', '閉じても続ける']];
+  L.push('スイッチ: ' + sw.map(([id, name]) => `${name} ${$('#' + id) && $('#' + id).checked ? 'オン' : 'オフ'}`).join(' / '));
+  const run = currentRun;
+  if (run) {
+    const prompt = String(run.prompt || '').replace(/\s+/g, ' ');
+    L.push(`質問: ${prompt.slice(0, 120)}${prompt.length > 120 ? '…' : ''}`);
+    const all = run.items || [], items = onlyItem ? [onlyItem] : all, bad = [];
+    for (const it of items) for (const u of turnsOf(it)) if (u && u.error) bad.push([`${LABEL[it.provider] || it.provider} ${it.model}${it.rep ? ` #${it.rep}` : ''}${u === it ? '' : `（${u.kind === 'debate' ? '討論' : '続けての質問'}）`}`, u]);
+    L.push(`回答${onlyItem ? '（このカードだけ）' : `${all.length}件のうち`}、エラー ${bad.length}件`);
+    for (const [label, u] of bad) L.push(...kdUnitLines(label, u));
+    if (!onlyItem && run.judge && Array.isArray(run.judge.judges)) for (const j of run.judge.judges) if (j && j.error) L.push(`■ 審査員 ${[j.provider, j.model].filter(Boolean).join(' ')}`, `  エラー: ${j.error}`);
+  } else L.push('回答: まだありません');
+  const st = $('#status') && $('#status').textContent;
+  if (st) L.push(`画面の表示: ${st.slice(0, 200)}`);
+  if (KD_ERRORS.length) {
+    L.push(`画面で起きたエラー ${KD_ERRORS.length}件（新しい順）:`);
+    for (const r of KD_ERRORS.slice().reverse()) L.push(`  ${new Date(r.at).toLocaleTimeString('ja-JP')} ${r.kind}: ${r.msg}`);
+  }
+  return kdMask(L.join('\n'));
+}
+async function kdCopy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove();
+    return !!ok;
+  } catch { return false; }
+}
+function kdShowBox(text) {
+  let box = document.getElementById('kdiagBox');
+  if (!box) {
+    box = document.createElement('textarea'); box.id = 'kdiagBox'; box.readOnly = true; box.rows = 8;
+    box.style.cssText = 'width:100%;box-sizing:border-box;margin:6px 0;font-size:12px';
+    const st = $('#status'); if (st) st.after(box); else document.body.appendChild(box);
+  }
+  box.value = text; box.focus(); box.select();
+}
+async function kdCopyDiag(btn, onlyItem) {
+  const text = kdReport(onlyItem), orig = btn.textContent;
+  const ok = await kdCopy(text);
+  if (ok) { const box = document.getElementById('kdiagBox'); if (box) box.remove(); }
+  else kdShowBox(text);
+  btn.textContent = ok ? 'コピーしました' : '下の文章を選んでコピーしてください';
+  setTimeout(() => { btn.textContent = orig; }, 2500);
+  return ok;
+}
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('.errcopy') : null;
+  if (!b) return;
+  const card = b.closest('article.card');
+  kdCopyDiag(b, (currentRun && (currentRun.items || []).find(x => x.card === card)) || null);
+});
+(function kdAddButton() {
+  const st = $('#status');
+  if (!st || document.getElementById('kdiagCopy')) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.id = 'kdiagCopy'; b.className = 'link'; b.textContent = '診断をコピー';
+  b.title = 'エラーの内容と状況をコピーします。このチャットに貼ると、原因を調べて直せます（APIキーは含みません）';
+  b.dataset.testid = 'button-copy-diagnostic';
+  b.addEventListener('click', () => kdCopyDiag(b, null));
+  st.after(b);
+})();
 const fmtSec = s => s >= 120 ? `${Math.floor(s / 60)}分${Math.round(s % 60)}秒` : `${s}秒`;
 function metaParts(u, item) {
   const parts = [];
@@ -727,7 +827,7 @@ function paintResult(u) {
     ? `<details class="thoughts"><summary>思考の要約（${u.thoughts.trim().length.toLocaleString()}文字）</summary><div>${md(u.thoughts.trim())}</div></details>` : '';
   html += u.text ? md(u.text) : '';
   if (u.pending) html += `<div class="pendbox"><span class="clock" aria-hidden="true"></span><span>バッチで処理中です（約半額）。結果は数分〜最大24時間後に届き、自動で表示されます。このページを閉じても大丈夫です。</span></div>`;
-  if (u.error) html += `<p class="err">${esc(u.error)}</p>`;
+  if (u.error) html += `<p class="err">${esc(u.error)} <button type="button" class="link errcopy" data-testid="button-copy-error">エラーをコピー</button></p>`;
   if (u.notes && u.notes.length) html += `<p class="note">${u.notes.map(esc).join(' / ')}</p>`;
   if (u.sources && u.sources.length) {
     html += `<details class="srcs"><summary>参考にしたページ ${u.sources.length}件</summary><ol>` +
