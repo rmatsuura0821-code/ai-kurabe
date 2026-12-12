@@ -422,6 +422,7 @@ const PRESETS = {
   flagship: '各社の最新世代で最上位のモデル',
   cheap: '各社で単価がいちばん安いモデル（入力 + 出力×3 で比較）',
   balance: '各社の最新世代で、性能と価格のバランスがよい中位モデル',
+  claude4: 'Claudeの最新モデルを4つ（最上位・上位・中位・廉価の各区分で、いちばん新しい版）',
 };
 const isStable = g => !/preview|exp/i.test(g.main.id);
 const HEAVY_MODEL = /multi-agent|deep-research/i;
@@ -444,7 +445,25 @@ function presetPick(p, kind) {
   return mid.main.id;
 }
 function presetKeys(kind) {
+  if (kind === 'claude4') return claudeFourKeys();
   return PROVIDERS.filter(p => (state.models[p] || []).length).map(p => { const id = presetPick(p, kind); return id && p + ':' + id; }).filter(Boolean);
+}
+// Claudeの最新モデルを4つ：最上位・上位・中位・廉価の各区分で、いちばん新しい版を1つずつ（Claudeのモデルがなければ空。プレビュー版とコード向けは除く）
+function claudeFourKeys() {
+  if (!(state.models.anthropic || []).length) return [];
+  const cs = [];
+  for (const F of organize('anthropic', true).families.filter(F => !F.key.startsWith('zz')))
+    for (const g of F.groups) {
+      if (g.tier == null) continue;
+      for (const m of [g.main, ...g.variants]) if (!CODE_MODEL.test(m.id) && !/preview|exp/i.test(m.id)) cs.push({id: m.id, tier: g.tier, v: verOf('anthropic', m.id)});
+    }
+  const top = presetPick('anthropic', 'flagship'), out = [];
+  for (let t = 0; t < 4; t++) {
+    const c = cs.filter(x => x.tier === t);
+    if (!c.length) continue;
+    out.push('anthropic:' + c.reduce((a, b) => b.v > a.v || (b.v === a.v && b.id === top && a.id !== top) ? b : a).id);
+  }
+  return out;
 }
 function renderPresets() {
   let active = null;
@@ -472,7 +491,7 @@ document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => {
   }
 });
 const MODEL_TO_ADV = {flagship: 'best', balance: 'default', cheap: 'cheap'};
-const MODEL_SET_NAMES = {flagship: 'フラッグシップセット', balance: 'バランスセット', cheap: '最安セット'};
+const MODEL_SET_NAMES = {flagship: 'フラッグシップセット', balance: 'バランスセット', cheap: '最安セット', claude4: 'Claude最新4モデル'};
 const PRESET_LINK_DEFAULT = 'セットを選ぶと詳細設定も連動します（最新フラッグシップ→最高品質、バランス→既定、最安値→最安値）。あとから個別に変更できます。セットで選んだままなら、新しいモデルの公開やキーの追加にも自動で追従します。';
 let linkedAdv = null;
 const ADV_NAMES = {best: '最高品質', default: '既定', cheap: '最安値'};
@@ -679,6 +698,7 @@ function makeCard(item) {
     <footer><span class="muted meta"></span><span>
       <button class="link wide" data-testid="button-expand-${idx}">拡大</button>
       <button class="link copy" data-testid="button-copy-${idx}">コピー</button>
+      <button class="link mdcp" data-testid="button-mdcopy-${idx}">MDコピー</button>
       <button class="link mddl" data-testid="button-md-${idx}">MD保存</button>
       <button class="link retry" data-testid="button-retry-${idx}">再実行</button></span></footer>`;
   item.card = c;
@@ -740,6 +760,34 @@ function mdxDownload(name, text) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+async function mdxCopyText(text) {
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (e) {}
+  try {
+    const t = document.createElement('textarea');
+    t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy'); t.remove(); return !!ok;
+  } catch (e) { return false; }
+}
+function mdxShowBox(card, text) {
+  if (!card) return;
+  let t = card.querySelector('.mdxbox');
+  if (!t) { t = document.createElement('textarea'); t.className = 'mdxbox'; t.readOnly = true; t.rows = 8; t.style.cssText = 'width:100%;margin-top:8px'; card.appendChild(t); }
+  t.value = text; t.focus(); t.select();
+}
+document.addEventListener('click', async e => {
+  const b = e.target && e.target.closest ? e.target.closest('.mdcp') : null;
+  if (!b) return;
+  const card = b.closest('article.card'), st = $('#status');
+  const item = currentRun && (currentRun.items || []).find(x => x.card === card);
+  if (!item || !turnsOf(item).some(u => (u.text && u.text.trim()) || u.error)) { if (st) st.textContent = 'コピーできる回答がまだありません'; return; }
+  const text = mdxBuild(item, currentRun), orig = b.textContent;
+  const ok = await mdxCopyText(text);
+  if (!ok) mdxShowBox(card, text);
+  b.textContent = ok ? 'コピーしました' : '下の文章を選んでコピーしてください';
+  setTimeout(() => { b.textContent = orig; }, 2500);
+  if (st) st.textContent = ok ? 'Markdownをコピーしました（「MD保存」のファイルと同じ内容です）' : 'コピーできませんでした。カードの下に出した文章を選んでコピーするか、「MD保存」を使ってください';
+});
 document.addEventListener('click', e => {
   const b = e.target && e.target.closest ? e.target.closest('.mddl') : null;
   if (!b) return;
@@ -1382,8 +1430,11 @@ function markJPreset() {
   const btn = $('#jRun'); if (btn) btn.textContent = jcfg.judges.length ? `評価する（審査員${jcfg.judges.length}人）` : '評価する';
 }
 
+// 審査員は全員を同時に実行する（1人ずつだと、人数に比例して待ち時間が増えるため）。各審査員の失敗はそれぞれの中で記録され、ほかの審査員を止めない。想定外の失敗があれば、全員が終わってから知らせる
 async function runJudgesInOrder(judges, fn) {
-  for (const judge of judges) await fn(judge);
+  const rs = await Promise.allSettled(judges.map(judge => Promise.resolve().then(() => fn(judge))));
+  const bad = rs.find(r => r.status === 'rejected');
+  if (bad) throw bad.reason;
 }
 async function reparseSavedJudge() {
   const run = currentRun;
@@ -1603,7 +1654,7 @@ async function runJudgeImpl() {
   run.judge = J;
   jController = new AbortController();
   $('#jRun').disabled = true; $('#jStop').disabled = false;
-  let done = 0; $('#jStatus').textContent = `審査中… 0 / ${J.judges.length}（通常の評価は1人ずつ実行します）`;
+  let done = 0; $('#jStatus').textContent = `審査中… 0 / ${J.judges.length}（全員同時に実行します）`;
   paintJudge(J);
   let nowJ = J.judges;
   if (jcfg.batch && run.id) {

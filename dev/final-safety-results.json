@@ -1,6 +1,6 @@
 {
-  "source_commit": "678529c115f263a1f7a44f43ad51766f9e1b6346",
-  "status": "complete",
+  "source_commit": "044d38feb1e40e8e145e7e2e1cf86896b4f6aef2",
+  "status": "tests_passed_publication_pending",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,34 +22,7 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "c54974693c4815bf852261903e825f1ab350a522ef7db8bb82a153dde30ce509",
-        "checkout_sha256": "c54974693c4815bf852261903e825f1ab350a522ef7db8bb82a153dde30ce509"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "c3d9de527ddf45d1a0df56182eb8796c8c23468fc5ebc28d8a5c2e1959e69f2b",
-        "checkout_sha256": "c3d9de527ddf45d1a0df56182eb8796c8c23468fc5ebc28d8a5c2e1959e69f2b"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
-        "checkout_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
@@ -57,6 +30,21 @@
     "Browser suite blocks CDN scripts and tests the fallback renderer"
   ],
   "extra_regressions": {
+    "md-copy": {
+      "passed": 7,
+      "failed": 0,
+      "expected": 7
+    },
+    "judge-parallel": {
+      "passed": 5,
+      "failed": 0,
+      "expected": 5
+    },
+    "claude4-preset": {
+      "passed": 7,
+      "failed": 0,
+      "expected": 7
+    },
     "md-download": {
       "passed": 5,
       "failed": 0,
@@ -123,6 +111,52 @@
       "expected": 7
     }
   },
+  "md_copy": {
+    "chromium": {
+      "copied_equals_saved_file": true,
+      "answer_in_copy": true,
+      "no_key": true,
+      "question_sent": 1
+    },
+    "webkit": {
+      "copied_equals_saved_file": true,
+      "answer_in_copy": true,
+      "no_key": true,
+      "question_sent": 1
+    }
+  },
+  "judge_parallel": {
+    "chromium": {
+      "judges_started_together": true,
+      "requests_sent": 2,
+      "both_scored": true
+    },
+    "webkit": {
+      "judges_started_together": true,
+      "requests_sent": 2,
+      "both_scored": true
+    }
+  },
+  "claude4_preset": {
+    "chromium": {
+      "selected": [
+        "claude-fable-5-2",
+        "claude-haiku-5-5",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5"
+      ],
+      "kept_after_reload": true
+    },
+    "webkit": {
+      "selected": [
+        "claude-fable-5-2",
+        "claude-haiku-5-5",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5"
+      ],
+      "kept_after_reload": true
+    }
+  },
   "md_download": {
     "chromium": {
       "file_name_ok": true,
@@ -159,7 +193,7 @@
     "chromium": {
       "provider_delay_ms": 2000,
       "other_tab_wait_ms": {
-        "batch_send": 2,
+        "batch_send": 1,
         "batch_cancel": 1,
         "model_refresh": 1,
         "sync": 2
@@ -173,7 +207,7 @@
         "batch_send": 2,
         "batch_cancel": 2,
         "model_refresh": 2,
-        "sync": 3
+        "sync": 2
       },
       "no_self_wait": true,
       "records_saved": true
@@ -197,7 +231,7 @@
     "chromium": {
       "provider_delay_ms": 3000,
       "other_tab_wait_ms": 1,
-      "batch_check_ms": 3410,
+      "batch_check_ms": 3408,
       "status_saved": true
     },
     "webkit": {
@@ -293,19 +327,11 @@
       ]
     }
   },
-  "additional_candidate": "A Markdown download button on every answer card",
+  "additional_candidate": "Copy-as-Markdown button, parallel judges and a Claude 4-model set",
   "candidate_files_sha256": {
-    "index.html": "c54974693c4815bf852261903e825f1ab350a522ef7db8bb82a153dde30ce509",
-    "app.js": "c3d9de527ddf45d1a0df56182eb8796c8c23468fc5ebc28d8a5c2e1959e69f2b",
+    "index.html": "49ce8ca691e5c96c20283a1b83f7b3e808e10ad57d0bf4dad1a6b647c04585b6",
+    "app.js": "2ca0a295a2d604b57a63b1ce194b0b829e751a77c9cfd8b2b8a11fee0787aa49",
     "backend.js": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "baf12d9ba6217a74b2d1c02b3dafba8266cd1573",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
-    }
   }
 }
