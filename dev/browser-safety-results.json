@@ -1,10 +1,10 @@
 {
   "suite": "browser-safety",
-  "source_commit": "87a1b5223e74912d8b3356b5fdb432d4e9bdccdd",
+  "source_commit": "565fe68e6f3e966e1b7270117ed02324fa4f07a8",
   "playwright": "1.51.0",
   "files_sha256": {
-    "index.html": "49ce8ca691e5c96c20283a1b83f7b3e808e10ad57d0bf4dad1a6b647c04585b6",
-    "app.js": "2ca0a295a2d604b57a63b1ce194b0b829e751a77c9cfd8b2b8a11fee0787aa49",
+    "index.html": "ffef4b1dbdffbced5ff5d85df8b22502594d3cd3c1750b7e3414743bd8986640",
+    "app.js": "c36ab6f9af0b3baed37bc5f4402747b2ac509e45bf1708a3ff0736818987d4d6",
     "backend.js": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
     "extras.js": "9e0338f87efb8095d2cf82ee6335fb0f65b47b9880c9737f9bf67d4bc99859f3"
@@ -298,14 +298,14 @@
       {
         "path": "index.html",
         "matches_checkout": true,
-        "remote_sha256": "49ce8ca691e5c96c20283a1b83f7b3e808e10ad57d0bf4dad1a6b647c04585b6",
-        "checkout_sha256": "49ce8ca691e5c96c20283a1b83f7b3e808e10ad57d0bf4dad1a6b647c04585b6"
+        "remote_sha256": "ffef4b1dbdffbced5ff5d85df8b22502594d3cd3c1750b7e3414743bd8986640",
+        "checkout_sha256": "ffef4b1dbdffbced5ff5d85df8b22502594d3cd3c1750b7e3414743bd8986640"
       },
       {
         "path": "app.js",
         "matches_checkout": true,
-        "remote_sha256": "2ca0a295a2d604b57a63b1ce194b0b829e751a77c9cfd8b2b8a11fee0787aa49",
-        "checkout_sha256": "2ca0a295a2d604b57a63b1ce194b0b829e751a77c9cfd8b2b8a11fee0787aa49"
+        "remote_sha256": "c36ab6f9af0b3baed37bc5f4402747b2ac509e45bf1708a3ff0736818987d4d6",
+        "checkout_sha256": "c36ab6f9af0b3baed37bc5f4402747b2ac509e45bf1708a3ff0736818987d4d6"
       },
       {
         "path": "backend.js",
