@@ -1,4 +1,4 @@
-name: Split app.js into readable parts
+name: Remove readable copies of app.js
 on:
   push:
     branches: [main]
@@ -10,18 +10,16 @@ concurrency:
   group: split-source
   cancel-in-progress: false
 jobs:
-  split:
+  remove:
     if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Split app.js on line boundaries
+      - name: Remove dev/_src
         run: |
-          mkdir -p dev/_src
-          split -C 35000 -d -a 1 app.js dev/_src/app.part
+          git rm -r --quiet dev/_src
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
-          git add dev/_src
-          git commit -m 'Add readable copies of app.js (temporary)'
+          git commit -m 'Remove temporary readable copies of app.js'
           git push
