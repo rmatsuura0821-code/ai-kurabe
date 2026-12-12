@@ -1,11 +1,11 @@
 {
   "suite": "browser-safety",
-  "source_commit": "3dfb3f819c69f358151b520c70306bac14b4662e",
+  "source_commit": "272ce1e573d5a76d120397fe8dfad0479b2a20b7",
   "playwright": "1.51.0",
   "files_sha256": {
-    "index.html": "4565cefa9b7b6b08f6bec92403649d8a5a606a1152d75076e479da8afc0b0b2d",
+    "index.html": "d55c02421c7f61058afa6fa88ece7a07231783768740add311a6e4118e32b6c6",
     "app.js": "b0d25b00f3b0cb2978d9d429cace728f683779a4128b1d25651b0fdcf85f5cdb",
-    "backend.js": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
+    "backend.js": "ea0b18cde941c15c1c665ac1f7a9a1b9c98bbe7ea397599b30b91cda918857de",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
     "extras.js": "9e0338f87efb8095d2cf82ee6335fb0f65b47b9880c9737f9bf67d4bc99859f3"
   },
@@ -292,14 +292,14 @@
     "Public Pages probe does not deploy or change the live site"
   ],
   "public_probe": {
-    "status": "matches_checkout",
+    "status": "not_current_or_unavailable",
     "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
     "files": [
       {
         "path": "index.html",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "4565cefa9b7b6b08f6bec92403649d8a5a606a1152d75076e479da8afc0b0b2d",
-        "checkout_sha256": "4565cefa9b7b6b08f6bec92403649d8a5a606a1152d75076e479da8afc0b0b2d"
+        "checkout_sha256": "d55c02421c7f61058afa6fa88ece7a07231783768740add311a6e4118e32b6c6"
       },
       {
         "path": "app.js",
@@ -309,9 +309,9 @@
       },
       {
         "path": "backend.js",
-        "matches_checkout": true,
+        "matches_checkout": false,
         "remote_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
-        "checkout_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8"
+        "checkout_sha256": "ea0b18cde941c15c1c665ac1f7a9a1b9c98bbe7ea397599b30b91cda918857de"
       },
       {
         "path": "builder.html",
