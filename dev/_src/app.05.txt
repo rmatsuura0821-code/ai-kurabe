@@ -1,0 +1,244 @@
+  if (u.bgId && !u.bgDone && !signal.aborted && u.error && BG_CUT.test(u.error)) await resumeBgUnit(u, signal);   // 画面は開いたまま通信だけ切れたとき（iPhoneで画面が消えたときなど）
+  delete u._tp;
+  paintResult(u);
+}
+async function runPool(units, signal, onDone) {
+  const queue = [...units];
+  await Promise.all(Array.from({length: Math.min(CONCURRENCY, queue.length)}, async () => {
+    while (queue.length && !signal.aborted) { const u = queue.shift(); await runOne(u, signal); onDone && onDone(); }
+  }));
+  queue.forEach(u => { u.error = '停止しました'; paintResult(u); });
+}
+
+// ---------- あとで安く（各社のバッチ処理） ----------
+// 急がない質問・評価を各社のバッチに送る（約半額）。結果は画面を開いているときに受け取って反映する
+const BATCH_PROVS = ['openai', 'anthropic', 'gemini', 'mistral'];
+// 「閉じても続ける」: OpenAI・Geminiは各社のバックグラウンド実行、Claude・Mistralはバッチ。Grok・DeepSeekは対応する仕組みがない
+const BG_NATIVE = ['openai', 'gemini'], BG_BATCH = ['anthropic', 'mistral'];
+function hasPending(run) {
+  return !!run && (run.items.some(it => it.pending) || !!(run.judge && run.judge.judges.some(j => j.pending)));
+}
+function applyEvents(u, events) {
+  u.text = ''; u.thoughts = ''; u.notes = u.notes || []; u.sources = []; u.searches = 0; u.error = null;
+  for (const ev of events || []) {
+    if (ev.replace != null) u.text = ev.replace;
+    if (ev.t) u.text += ev.t;
+    if (ev.th) u.thoughts = (u.thoughts || '') + ev.th;
+    if (ev.usage) u.usage = ev.usage;
+    if (ev.note) u.notes.push(ev.note);
+    if (ev.error) u.error = ev.error;
+    if (ev.searches) u.searches = ev.searches;
+    if (ev.sources) u.sources = ev.sources;
+    if (ev.done) u.seconds = ev.seconds;
+  }
+}
+// 回答をバッチで送る。すぐに実行するもの（バッチ非対応の会社・送信失敗）を返す
+async function submitAnswerBatch(run, only) {
+  const search = $('#searchToggle').checked;
+  run.items.forEach(it => { it.search = search; it.at = Date.now(); it.opt = optLabel(it.provider); it.notes = []; it.text = ''; });
+  const cand = run.items.filter(it => BATCH_PROVS.includes(it.provider) && (!only || only.includes(it.provider)));
+  if (!cand.length) return run.items;
+  $('#status').textContent = 'バッチで送信しています…';
+  await saveCurrent(run);
+  if (!run.id) return run.items;
+  let r;
+  try {
+    r = await api('/api/batch', {method: 'POST', body: JSON.stringify({run_id: run.id, kind: 'answer', items: run.items.map((it, i) => ({
+      key: String(i), provider: it.provider, model: it.model, prompt: run.prompt, search, options: optionsFor(it.provider)})).filter(x => !only || only.includes(x.provider))})});
+  } catch (e) {
+    run.items.forEach(it => it.notes.push('バッチで送れなかったため、すぐに実行しました'));
+    return run.items;
+  }
+  const later = new Set();
+  for (const job of r.jobs) for (const k of job.keys) {
+    const it = run.items[+k];
+    if (job.status === 'pending') { it.pending=true;it.batch=true;it.batchId=job.id; later.add(it); paintResult(it); }
+    else it.notes.push((job.note || 'バッチの送信に失敗しました') + '。すぐに実行しました');
+  }
+  const reason = Object.fromEntries((r.skipped || []).map(x => [x.key, x.reason]));
+  run.items.forEach((it, i) => { if (reason[i]) it._skipNote = reason[i]; });
+  await saveCurrent(run);
+  return run.items.filter(it => !later.has(it));
+}
+// 結果が届いているか確かめて反映する
+async function checkBatches(run){
+ if(!run||!run.id)return false;let list;try{list=(await api(`/api/batch?run_id=${run.id}&check=1`)).batches;}catch{return false;}
+ let changedA=false,changedJ=false;const ack=[],acceptedUnits=[];
+ for(const b of list){if(b.status==='pending'||b.applied)continue;let accepted=false;
+ for(const[k,res]of Object.entries(b.results||{})){
+ const unit=b.kind==='answer'?run.items[+k]:b.kind==='judge'&&run.judge?run.judge.judges[+k]:null;if(!unit||!unit.pending)continue;
+ if(unit.batchId!=null?String(unit.batchId)!==String(b.id):list.filter(x=>!x.applied&&x.kind===b.kind&&x.results&&k in x.results).length!==1)continue;
+ unit.pending=false;acceptedUnits.push(unit);accepted=true;
+ if(res.error){unit.error='バッチ: '+res.error;unit.notes=unit.notes||[];}else applyEvents(unit,res.events);
+ if(b.kind==='answer'){changedA=true;if(run===currentRun)paintResult(unit);}else{delete unit.sources;delete unit.searches;finishJudge(run.judge,unit);changedJ=true;}
+ }if(accepted)ack.push(b.id);}
+ try{if(changedA)await saveCurrent(run);if(changedJ)await api(`/api/runs/${run.id}/judge`,{method:'PUT',body:JSON.stringify({judge:run.judge})});}
+ catch(e){for(const unit of acceptedUnits)unit.pending=true;throw e;}
+ for(const id of ack)await api(`/api/batch/${id}/applied`,{method:'POST'});
+ if((changedA||changedJ)&&run===currentRun){renderAfter();if(!hasPending(run))$('#status').textContent='バッチの結果が届きました（履歴に保存しました）';}
+ refreshBatchInfo();if(hasPending(run))watchBatches(run);return changedA||changedJ;
+}
+let bTimer = null;
+function watchBatches(run) {
+  clearTimeout(bTimer);
+  bTimer = setTimeout(() => { if (run === currentRun) checkBatches(run); }, 20000);
+}
+// 画面上部のお知らせ（他の質問のバッチ待ち・結果あり）
+async function refreshBatchInfo() {
+  let list;
+  try { list = (await api('/api/batch')).batches; } catch { return; }
+  const box = $('#batchInfo');
+  const runs = new Map();
+  for (const b of list) {
+    const r = runs.get(b.run_id) || {id: b.run_id, prompt: b.prompt || '', pending: 0, ready: 0};
+    if (b.status === 'pending') r.pending += b.keys.length; else r.ready += b.keys.length;
+    runs.set(b.run_id, r);
+  }
+  const rs = [...runs.values()].filter(r => !(currentRun && currentRun.id === r.id && !r.ready));
+  if (!rs.length) { box.hidden = true; return; }
+  const pend = rs.reduce((n, r) => n + r.pending, 0), ready = rs.filter(r => r.ready);
+  box.hidden = false;
+  box.innerHTML = `<b>あとで安く</b>：${pend ? `処理中 ${pend}件` : ''}${pend && ready.length ? ' ・ ' : ''}${ready.length ? `結果が届いた質問 ${ready.length}件` : ''}` +
+    ready.slice(0, 3).map(r => `<button data-bopen="${r.id}" data-testid="button-batch-open-${r.id}">「${esc(r.prompt.slice(0, 18))}${r.prompt.length > 18 ? '…' : ''}」を開く</button>`).join('');
+  box.querySelectorAll('[data-bopen]').forEach(b => b.onclick = () => openRun(+b.dataset.bopen));
+}
+setInterval(refreshBatchInfo, 120000);
+
+// ---------- 確認ダイアログ（ブラウザ標準の confirm は環境によって出ないため画面内に出す） ----------
+function askConfirm(msg, okLabel = '実行する') {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'modal';
+    d.innerHTML = `<div class="mbox" role="dialog" aria-modal="true" aria-label="確認"><p>${esc(msg)}</p><div class="row"><button class="primary" data-ok data-testid="button-confirm-ok">${esc(okLabel)}</button><button data-cancel data-testid="button-confirm-cancel">やめる</button></div></div>`;
+    document.body.appendChild(d);
+    const done = v => { d.remove(); document.removeEventListener('keydown', onKey); res(v); };
+    const onKey = e => { if (e.key === 'Escape') done(false); };
+    document.addEventListener('keydown', onKey);
+    d.querySelector('[data-ok]').onclick = () => done(true);
+    d.querySelector('[data-cancel]').onclick = () => done(false);
+    d.onclick = e => { if (e.target === d) done(false); };
+    d.querySelector('[data-ok]').focus();
+  });
+}
+
+// ---------- 実行 ----------
+let currentRun = null;
+const pickUnit = u => { const {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry,bg,bgId,bgDone}=u;
+  return {provider, model, text, error, usage, seconds, notes, search, searches, sources, thoughts, opt, rep, at, prompt, sent, kind, label, pending, batch,batchId,autoRetry,bg,bgId,bgDone}; };
+const serItem = it => ({...pickUnit(it), deep: !!it.deep, follow: (it.follow || []).map(pickUnit)});
+const saveQueues=new WeakMap();
+function saveCurrent(run=currentRun){if(!run)return Promise.resolve();const next=(saveQueues.get(run)||Promise.resolve()).catch(()=>{}).then(()=>saveCurrentImpl(run));saveQueues.set(run,next);return next;}
+async function saveCurrentImpl(run=currentRun){
+  if (!run) return;
+  const results = run.items.map(serItem);
+  try {
+    if (!run.id) {
+      const r = await api('/api/runs', {method: 'POST', body: JSON.stringify({prompt: run.prompt, results, extra: {repeat: run.repeat || 1}})});
+      run.id = r.id; if (!run.genre) run.genre = r.genre;
+      if (run === currentRun) renderRunbar();
+    } else await api(`/api/runs/${run.id}/data`, {method: 'PUT', body: JSON.stringify({results})});
+  }catch(e){$('#status').textContent='履歴の保存に失敗しました: '+e.message;throw e;}
+}
+function saveExtra(extra,run=currentRun){
+  if (run && run.id) return api(`/api/runs/${run.id}/data`, {method: 'PUT', body: JSON.stringify({extra})});
+}
+
+async function runAll(...args){return exclusiveOperation(runAllImpl,args);}
+async function runAllImpl() {
+  const prompt = $('#prompt').value.trim();
+  if (!prompt) return $('#prompt').focus();
+  let items = [...selected].map(k => { const i = k.indexOf(':'); return {provider: k.slice(0, i), model: k.slice(i + 1)}; })
+    .filter(x => LABEL[x.provider]);
+  const deep = $('#deepToggle').checked;
+  if (deep && items.length) {
+    // Geminiは選んだモデルに関係なく専用エージェントが調査するので1つにまとめる
+    const agent = (opts.gemini || {}).drAgent === 'max' ? 'deep-research-max-preview-04-2026' : 'deep-research-preview-04-2026';
+    const g = items.findIndex(x => x.provider === 'gemini');
+    items = items.filter((x, i) => x.provider !== 'gemini' || i === g).map(x => x.provider === 'gemini' ? {provider: 'gemini', model: agent} : x);
+    items.forEach(x => { x.deep = true; x.search = true; });
+    if (!await askConfirm(`ディープリサーチで${items.length}件を実行します。1件あたり数分〜数十分かかり、料金も通常よりかなり高くなります（数百円〜千円程度になることがあります）。実行しますか？`)) return;
+  }
+  if (!items.length) { $('#setup').hidden = false; $('#history').hidden = true; $('#status').textContent = '設定でモデルを選んでください'; return; }
+  const missing = [...new Set(items.filter(x => !state.keys[x.provider]).map(x => LABEL[x.provider]))];
+  if (missing.length) { $('#setup').hidden = false; $('#status').textContent = `${missing.join('・')}のキーが未登録です`; return; }
+  // 同じモデルを複数回（ブレを見る）。ディープリサーチは1回だけ
+  const repeat = deep ? 1 : Math.max(1, Math.min(5, +$('#repeatSel').value || 1));
+  if (repeat > 1) items = items.flatMap(x => Array.from({length: repeat}, (_, i) => ({...x, rep: i + 1})));
+
+  $('#setup').hidden = true; $('#history').hidden = true;
+  currentRun = {prompt, items, repeat, at: Date.now()};
+  hideAfter();
+  const grid = $('#results'); grid.innerHTML = '';
+  items.forEach(it => grid.appendChild(makeCard(it)));
+  controller = new AbortController();
+  $('#runBtn').disabled = true; $('#stopBtn').disabled = false;
+  let now = items;
+  const bgOn = !deep && !$('#batchToggle').checked && $('#bgToggle').checked;
+  if (bgOn) items.forEach(it => {
+    if (BG_NATIVE.includes(it.provider)) it.bg = true;
+    else if (!BG_BATCH.includes(it.provider)) it._skipNote = `${LABEL[it.provider]}には閉じても続ける仕組みがないため、通常どおり実行します（実行中にブラウザを閉じると途中で切れます）`;
+  });
+  if (!deep && $('#batchToggle').checked) now = await submitAnswerBatch(currentRun);
+  else if (bgOn) now = await submitAnswerBatch(currentRun, BG_BATCH);
+  let done = 0; $('#status').textContent = now.length ? `0 / ${now.length}` : '';
+  await saveCurrent(currentRun);
+  await runPool(now,controller.signal,()=>{$('#status').textContent=`${++done} / ${now.length}`;saveCurrent(currentRun).catch(e=>{$('#status').textContent='途中保存に失敗: '+e.message;});});
+  items.forEach(it => { if (it._skipNote) { (it.notes = it.notes || []).push(it._skipNote); delete it._skipNote; paintResult(it); } });
+  $('#runBtn').disabled = false; $('#stopBtn').disabled = true;
+  await saveCurrent();
+  const pend = items.filter(it => it.pending).length;
+  $('#status').textContent = pend ? `${pend}件をバッチで送信しました（約半額・結果は最大24時間後）${now.length ? `・${now.length}件はすぐに実行しました` : ''} ・ 履歴に保存しました`
+    : $('#status').textContent + ' ・ 履歴に保存しました';
+  renderAfter();
+  if (pend) watchBatches(currentRun);
+}
+$('#runBtn').onclick = runAll;
+$('#stopBtn').onclick = () => controller && controller.abort();
+$('#prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) runAll(); });
+
+// ---------- AIによる評価 ----------
+// 回答者名を伏せ、審査員ごとに並び順を入れ替えて採点させる。自社モデルの回答は集計から外せる（自己ひいき対策）
+const CRIT = [['accuracy', '正確さ'], ['instruction', '指示への従い方'], ['coverage', '網羅性'], ['clarity', '分かりやすさ'], ['usefulness', '実用性']];
+let jcfg = {judges: [], search: false, excludeSelf: true, focus: ''};
+let jTimer, jController = null;
+function saveJcfg() {
+  clearTimeout(jTimer);
+  jTimer = setTimeout(() => api('/api/judgecfg', {method: 'POST', body: JSON.stringify({judge: jcfg})}).catch(() => {}), 400);
+}
+const modelName = (p, id) => { const m = (state.models[p] || []).find(x => x.id === id); return m ? prettyName(p, m) : id; };
+const aName = a => (DR_AGENTS[a.model] || modelName(a.provider, a.model)) + (a.rep ? ` #${a.rep}` : '');
+// 評価・分析・統合に渡す「質問」。続けて質問した場合はその内容も添える
+function promptCtx(run) {
+  const fu = [...new Set(run.items.flatMap(it => (it.follow || []).filter(s => s.kind === 'followup').map(s => s.prompt)))];
+  const deb = run.items.some(it => (it.follow || []).some(s => s.kind === 'debate'));
+  let t = run.prompt;
+  if (fu.length) t += '\n\n（その後に続けて聞いたこと）\n' + fu.map(x => '- ' + x).join('\n') + '\n※ 各回答は、最後の質問までを踏まえた最新の回答です。';
+  if (deb) t += '\n※ 各回答は、他のAIとの討論を経て修正された最終版です。';
+  return t;
+}
+function anonymize(t, a) {
+  for (const nm of [a.model, modelName(a.provider, a.model)]) if (nm) t = t.split(nm).join('（モデル名）');
+  return t;
+}
+const letter = i => String.fromCharCode(65 + i);
+function shuffle(n) { const a = [...Array(n).keys()]; for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+async function askStream(req,signal,onEv){
+ const r=await fetch(API+'/api/ask',{method:'POST',signal,credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(req)});if(!r.ok){let msg=`HTTP ${r.status}`;try{msg=(await r.json()).detail||msg;}catch{}throw Error(msg);}
+ const rd=r.body.getReader(),dec=new TextDecoder();let buf='',complete=false;const eat=line=>{if(!line.trim())return;const ev=JSON.parse(line);if(ev.done)complete=true;onEv(ev);};
+ try{for(;;){const{value,done}=await rd.read();if(done){buf+=dec.decode();break;}buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){eat(buf.slice(0,i));buf=buf.slice(i+1);}}if(buf.trim())eat(buf);if(!complete)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}finally{try{rd.releaseLock();}catch{}}
+}
+
+function judgePrompt(prompt, answers, cfg) {
+  const lines = [
+    'あなたは公平で厳格な審査員です。以下の【質問】に対する複数のAIの回答を評価してください。',
+    '回答者の名前は伏せてあり、並び順もランダムです。並び順・文章の長さ・書き方の好みに左右されず、内容の質だけで評価してください。長いだけの回答や、根拠のない断定は減点してください。',
+    cfg.search ? '必要に応じてWeb検索で重要な事実を確認してから評価してください。'
+      : 'Web検索は使えません。あなたの知識で確かめられない事実は「未確認」として扱い、確かめられないことだけを理由に大きく減点しないでください。明らかな誤りや矛盾は減点してください。',
+  ];
+  if (cfg.focus && cfg.focus.trim()) lines.push('', '【特に重視すること】', cfg.focus.trim());
+  lines.push('', '【評価の観点】（各1〜10点、10が最高）',
+    '- accuracy 正確さ：事実の誤りや根拠のない断定がないか',
+    '- instruction 指示への従い方：質問の条件・形式・制約をどれだけ守っているか',
+    '- coverage 網羅性：必要な情報が漏れなく含まれているか',
+    '- clarity 分かりやすさ：構成と読みやすさ',
+    '- usefulness 実用性：実際に役立ち、次の行動につながるか',

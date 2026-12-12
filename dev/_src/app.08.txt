@@ -1,0 +1,187 @@
+        ${CRIT.map(([k]) => `<td class="num">${f1(r[k])}</td>`).join('')}
+        ${J.judges.map(j => { const s = j.scores && j.scores[r.ai]; const self = j.provider === r.a.provider; return `<td class="num${self ? ' self' : ''}" title="${self ? '自社モデルの回答' : ''}">${s ? f1(sc(s.overall)) : '—'}${self ? '<small>自社</small>' : ''}</td>`; }).join('')}</tr>`).join('') +
+      `</tbody></table></div>
+      <p class="muted small">点数は審査員の平均です${jcfg.excludeSelf ? '（自社モデルの回答への採点＝灰色は平均から除外。他社の審査員がいない場合だけ含めます）' : ''}。AIの採点は目安で、同じ回答でも実行ごとに多少ぶれます。</p>`;
+  }
+  h += J.judges.map((j, ji) => {
+    const head = `${esc(jname(j))} <span class="muted">${LABEL[j.provider]}</span>`;
+    const meta = [];
+    if (j.seconds != null) meta.push(fmtSec(j.seconds));
+    if (j.batch && !j.pending) meta.push('バッチ（約半額）');
+    const c = costOf(j.model, j.usage); if (c != null) meta.push(`約$${c.toFixed(3)}（約${Math.round(c * 150)}円）`);
+    if (j.usage) meta.push(`入力${j.usage.in ?? '?'} / 出力${j.usage.out ?? '?'}トークン`);
+    let body;
+    if (j.scores) {
+      const order = (j.ranking && j.ranking.length ? j.ranking : Object.keys(j.scores).map(Number));
+      body = (j.summary ? `<p>${esc(j.summary)}</p>` : '') + '<ol class="jlist">' + order.filter(ai => j.scores[ai]).map(ai => {
+        const s = j.scores[ai], a = J.answers[ai];
+        return `<li><b>${esc(aName(a))}</b> <span class="muted">総合 ${f1(sc(s.overall))}点</span>${j.provider === a.provider ? ' <span class="selftag">自社</span>' : ''}
+          ${s.good ? `<div><span class="gtag">良い点</span>${esc(s.good)}</div>` : ''}${s.bad ? `<div><span class="btag">改善点</span>${esc(s.bad)}</div>` : ''}</li>`;
+      }).join('') + '</ol>';
+    } else if (j.error) body = `<p class="err">${esc(j.error)}</p>` + (j.text ? `<details><summary>審査員の出力</summary><div>${md(j.text)}</div></details>` : '');
+    else if (j.pending) body = `<div class="pendbox"><span class="clock" aria-hidden="true"></span><span>バッチで審査中です（約半額）。結果は最大24時間後に届き、自動で反映されます。</span></div>`;
+    else body = `<p class="muted"><span class="spin"></span> 審査中…${j.elapsed ? `（${j.elapsed}秒経過）` : ''}${j.thoughts ? ' 考えています' : j.text ? ' 採点を書いています' : ''}</p>`;
+    if (j.notes && j.notes.length) body += `<p class="note">${j.notes.map(esc).join(' / ')}</p>`;
+    return `<details class="jcard" ${!j.scores ? 'open' : ''} data-testid="judge-detail-${ji}"><summary>${head} の評価${j.scores ? '' : j.error ? '（エラー）' : j.pending ? '（バッチ待ち）' : '（審査中）'}</summary>${body}${meta.length ? `<p class="muted small">${meta.join(' ・ ')}</p>` : ''}</details>`;
+  }).join('');
+  // 開閉状態を保つ
+  const openState = [...out.querySelectorAll('details.jcard')].map(d => d.open);
+  out.innerHTML = h;
+  if (openState.length) out.querySelectorAll('details.jcard').forEach((d, i) => { if (openState[i] != null && J.judges[i].scores) d.open = openState[i]; });
+}
+
+// ---------- 傾向（採点の蓄積） ----------
+$('#tDays').onchange = () => loadTrends();
+$('#tMode').onchange = () => loadTrends();
+$('#tGenre').onchange = () => loadTrends();
+let tAxis = 'cost';
+const yen = c => c == null ? '—' : (c * 150 >= 10 ? Math.round(c * 150) + '円' : c * 150 >= 0.1 ? (+(c * 150).toFixed(1)) + '円' : c * 150 > 0 ? '0.1円未満' : '0円');
+async function loadTrends() {
+  const out = $('#tOut'); out.innerHTML = '<p class="muted"><span class="spin"></span> 集計中…</p>';
+  let d;
+  const gSel = $('#tGenre');
+  try { d = await api(`/api/stats?days=${$('#tDays').value}&mode=${$('#tMode').value}&genre=${encodeURIComponent(gSel.value)}`); }
+  catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  if (gSel.options.length <= 1 && d.genreList) gSel.insertAdjacentHTML('beforeend', d.genreList.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join(''));
+  $('#tInfo').textContent = `評価済みの実行 ${d.runs}回`;
+  if (!d.models.length) { out.innerHTML = '<p class="muted">まだ評価データがありません。比べたあとに「AIによる評価」を実行すると、ここに蓄積されます。</p>'; return; }
+  const f1 = v => v == null ? '—' : (+v.toFixed(1)).toString();
+  const name = m => DR_AGENTS[m.model] || modelName(m.provider, m.model);
+  const mname = m => name(m) + (m.isDeep && !DR_AGENTS[m.model] ? '（ディープリサーチ）' : '');
+  const ms = d.models;
+  // 全モデル平均との差で得意・不得意を出す
+  const avgOf = k => { const v = ms.map(m => m.scores[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const base = Object.fromEntries(CRIT.map(([k]) => [k, avgOf(k)]));
+  const med = arr => { const v = arr.filter(x => x != null).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+  const mLen = med(ms.map(m => m.length)), mSec = med(ms.map(m => m.seconds));
+  ms.forEach(m => { m.cost = m.usage ? costOf(m.model, m.usage) : null; });
+  const mCost = med(ms.map(m => m.cost));
+  const traits = m => {
+    const t = [];
+    const diffs = CRIT.map(([k, l]) => [l, m.scores[k] != null && base[k] != null ? m.scores[k] - base[k] : null]).filter(x => x[1] != null);
+    diffs.filter(x => x[1] >= 0.4).sort((a, b) => b[1] - a[1]).slice(0, 2).forEach(([l, v]) => t.push(`<span class="gtag">強み</span>${l} +${v.toFixed(1)}`));
+    diffs.filter(x => x[1] <= -0.4).sort((a, b) => a[1] - b[1]).slice(0, 2).forEach(([l, v]) => t.push(`<span class="btag">弱み</span>${l} ${v.toFixed(1)}`));
+    if (ms.length >= 2) {
+      if (m.length && mLen && m.length > mLen * 1.5) t.push('長文'); else if (m.length && mLen && m.length < mLen * 0.6) t.push('簡潔');
+      if (m.seconds && mSec && m.seconds > mSec * 1.8) t.push('遅め'); else if (m.seconds && mSec && m.seconds < mSec * 0.5) t.push('速い');
+      if (m.cost != null && mCost && m.cost > mCost * 3) t.push('高コスト'); else if (m.cost != null && mCost && m.cost < mCost / 3) t.push('低コスト');
+    }
+    return t.map(x => `<span class="trait">${x}</span>`).join('');
+  };
+  const cell = v => `<td class="num">${f1(v)}<span class="bar"><span style="width:${(v || 0) * 10}%"></span></span></td>`;
+  let h = (d.runs < 3 ? '<p class="note">まだデータが少ないため、傾向は目安です。評価を重ねるほど信頼できるようになります。</p>' : '') +
+    `<div class="tw"><table class="jtable ttable"><thead><tr><th>順位</th><th>モデル</th><th>総合</th>${CRIT.map(([, l]) => `<th>${l}</th>`).join('')}
+      <th>1位率</th><th>平均順位</th><th title="同じモデルを複数回実行したときの総合点の差（小さいほど安定）">ブレ</th><th>平均費用</th><th>平均時間</th><th>平均文字数</th></tr></thead><tbody>` +
+    ms.map((m, i) => `<tr><td class="num">${m.scores.overall != null ? i + 1 : '—'}</td>
+      <td><b>${esc(mname(m))}</b><br><small class="muted">${LABEL[m.provider]}・${m.runs}回（採点${m.evals}件）${m.selfOnly ? `・自社採点のみ${m.selfOnly}回` : ''}</small><div class="traits">${traits(m)}</div></td>
+      ${cell(m.scores.overall)}${CRIT.map(([k]) => cell(m.scores[k])).join('')}
+      <td class="num">${m.contests ? Math.round(m.wins / m.contests * 100) + '%' : '—'}<br><small class="muted">${m.wins}/${m.contests}</small></td>
+      <td class="num">${m.avgRank != null ? f1(m.avgRank) : '—'}<br><small class="muted">${m.avgField ? `/${f1(m.avgField)}件中` : ''}</small></td>
+      <td class="num">${m.spread != null ? '±' + f1(m.spread / 2) : '—'}<br><small class="muted">${m.spreadN ? m.spreadN + '回' : ''}</small></td>
+      <td class="num">${yen(m.cost)}</td>
+      <td class="num">${m.seconds != null ? Math.round(m.seconds) + '秒' : '—'}</td>
+      <td class="num">${m.length != null ? Math.round(m.length).toLocaleString() : '—'}</td></tr>`).join('') +
+    '</tbody></table></div><p class="muted small">「強み・弱み」は評価に登場した全モデルの平均との差です。ディープリサーチで答えた回は別の行で集計します。1位率は同じ質問で比べたときに総合1位だった割合、ブレは「実行回数」を2回以上にしたときの総合点の振れ幅（±、小さいほど安定）、費用は1ドル150円の概算（Web検索料金・Deep Researchエージェントの料金は含みません）。</p>';
+  h += `<h3 class="th3">費用対効果</h3><div class="row"><span class="muted">横軸</span><div class="seg" role="group" aria-label="横軸">
+      <button data-axis="cost" class="${tAxis === 'cost' ? 'on' : ''}" data-testid="button-axis-cost">費用</button><button data-axis="time" class="${tAxis === 'time' ? 'on' : ''}" data-testid="button-axis-time">時間</button></div></div>
+    <div id="tChart" class="chart" data-testid="chart-value"></div>
+    <p class="muted small">上ほど点が高く、左ほど安い（速い）モデルです。線で結んだ点は「それより安くて点が高いモデルがない」お得なモデル（効率のよい境界線）です。横軸は対数目盛です。</p>`;
+  h += genreMatrix(d, mname);
+  h += '<h3 class="th3">審査員のくせ</h3>';
+  h += d.judges.length ? `<div class="tw"><table class="jtable"><thead><tr><th>審査員</th><th>採点数</th><th>付けた点の平均</th><th>他の審査員とのずれ</th><th>自社びいき</th></tr></thead><tbody>` +
+    d.judges.map(j => `<tr><td><b>${esc(name(j))}</b><br><small class="muted">${LABEL[j.provider]}・${j.runs}回</small></td>
+      <td class="num">${j.n}</td><td class="num">${f1(j.avgGiven)}</td>
+      <td class="num">${j.dev != null ? '±' + j.dev.toFixed(1) : '—'}</td>
+      <td class="num">${j.selfDiff != null ? `${j.selfDiff >= 0 ? '+' : ''}${j.selfDiff.toFixed(1)}点<br><small class="muted">${j.selfN}件</small>` : '—'}</td></tr>`).join('') +
+    '</tbody></table></div><p class="muted small">「付けた点の平均」が高いほど甘め、低いほど辛め。「ずれ」は同じ回答への他の審査員の平均との差の大きさ。「自社びいき」は自社モデルの回答に、他の審査員より何点高く付けたか（プラスならひいき気味）。</p>' : '<p class="muted">審査員のデータはまだありません。</p>';
+  h += '<h3 class="th3">最近のコメント</h3>' + ms.filter(m => m.comments.length).map(m => `<details class="jcard"><summary>${esc(mname(m))} <span class="muted">${LABEL[m.provider]}</span></summary><ul class="jlist">` +
+    m.comments.map(c => { const i = c.judge.indexOf(':'); const jn = modelName(c.judge.slice(0, i), c.judge.slice(i + 1)); const dt = new Date(c.at * 1000);
+      return `<li><span class="muted">${dt.getMonth() + 1}/${dt.getDate()}・${esc(jn)}・総合${f1(c.score)}点</span>${c.good ? `<div><span class="gtag">良い点</span>${esc(c.good)}</div>` : ''}${c.bad ? `<div><span class="btag">改善点</span>${esc(c.bad)}</div>` : ''}</li>`; }).join('') + '</ul></details>').join('');
+  out.innerHTML = h;
+  const draw = () => { $('#tChart').innerHTML = valueChart(ms, tAxis, mname); out.querySelectorAll('[data-axis]').forEach(b => b.classList.toggle('on', b.dataset.axis === tAxis)); };
+  out.querySelectorAll('[data-axis]').forEach(b => b.onclick = () => { tAxis = b.dataset.axis; draw(); });
+  draw();
+}
+
+// ---------- 履歴 ----------
+async function loadRuns(limit = 100) {
+  const ul = $('#runList'); ul.innerHTML = '<li class="muted"><span class="spin"></span> 読み込み中…</li>';
+  try {
+    const runs = await api('/api/runs?limit=' + limit);
+    if (!runs.length) { ul.innerHTML = '<li class="muted">まだ履歴はありません。</li>'; return; }
+    ul.innerHTML = '';
+    runs.forEach(r => {
+      const li = document.createElement('li');
+      const d = new Date(r.at * 1000);
+      li.innerHTML = `<span class="muted">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</span>
+        <button class="open" data-testid="button-open-run-${r.id}">${esc(r.prompt)}</button>
+        <span class="muted">${esc(r.genre || '')}・${r.count}件${r.turns > 1 ? `・${r.turns}往復` : ''}</span>
+        <button class="link del" data-testid="button-delete-run-${r.id}">削除</button>`;
+      li.querySelector('.open').onclick = () => openRun(r.id);
+      li.querySelector('.del').onclick=async()=>{try{await api('/api/runs/'+r.id,{method:'DELETE'});li.remove();}catch(e){$('#status').textContent=e.message;}};
+      ul.appendChild(li);
+    });
+    if (runs.length >= limit) {
+      const li = document.createElement('li');
+      li.innerHTML = '<button class="link" data-testid="button-more-runs">さらに古い履歴を表示（100件ずつ）</button>';
+      li.querySelector('button').onclick = () => loadRuns(limit + 100);
+      ul.appendChild(li);
+    }
+  } catch (e) { ul.innerHTML = `<li class="err">${esc(e.message)}</li>`; }
+}
+async function openRun(id){if(operationBusy){$('#status').textContent='処理中のため履歴は切り替えられません。終了か停止を待ってください。';return;}
+  const r = await api('/api/runs/' + id);
+  $('#prompt').value = r.prompt;
+  const ex = r.extra || {};
+  currentRun = {id: r.id, prompt: r.prompt, items: r.results, judge: r.judge || null, at: r.at * 1000,
+    genre: ex.genre, repeat: ex.repeat || 1, analysis: ex.analysis || null, synth: ex.synthesis || null};
+  hideAfter();
+  const grid = $('#results'); grid.innerHTML = '';
+  r.results.forEach(it => { grid.appendChild(makeCard(it)); turnsOf(it).forEach(paintResult); });
+  $('#history').hidden = true;
+  $('#status').textContent = `履歴を表示中（${new Date(r.at * 1000).toLocaleString('ja-JP')}）`;
+  renderAfter();
+  if (hasPending(currentRun)) checkBatches(currentRun);
+  const afterBg = () => { if (interruptedItems(currentRun).length || interruptedJudges(currentRun).length) resumeInterrupted(currentRun); };
+  if (bgItems(currentRun).length) resumeBg(currentRun).then(afterBg, afterBg); else afterBg();
+}
+
+// ---------- 比べたあとのパネル ----------
+function hideAfter() { ['#runbar', '#follow', '#analysis', '#judge', '#synth'].forEach(id => $(id).hidden = true); }
+function renderAfter() { renderRunbar(); renderFollow(); renderAnalysis(); renderJudge(); renderSynth(); }
+// 全社のモデルから1つ選ぶ
+function modelSelectHtml(cur) {
+  let h = '';
+  for (const p of PROVIDERS.filter(p => state.keys[p] && (state.models[p] || []).length)) {
+    for (const F of organize(p, true).families.filter(F => !F.key.startsWith('zz'))) {
+      h += `<optgroup label="${esc(LABEL[p] + '・' + F.label)}">` + F.groups.map(g => {
+        const v = p + ':' + g.main.id, t = g.tier != null ? `［${TIER_NAMES[g.tier]}］` : '';
+        return `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(prettyName(p, g.main))} ${t}</option>`;
+      }).join('') + '</optgroup>';
+    }
+  }
+  return h || '<option value="">（モデルがありません）</option>';
+}
+const splitKey = k => { const i = (k || '').indexOf(':'); return i < 0 ? null : {provider: k.slice(0, i), model: k.slice(i + 1)}; };
+const answered = () => currentRun ? currentRun.items.filter(it => lastDone(it)) : [];
+
+// ジャンルと書き出し
+const GENRES = ['お出かけ・生活', '調べもの・最新情報', '文章作成', '要約・翻訳', 'プログラミング', '計算・論理', 'アイデア出し', '相談・アドバイス', 'その他'];
+function renderRunbar() {
+  const bar = $('#runbar');
+  if (!currentRun || !answered().length) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const g = currentRun.genre;
+  bar.innerHTML = `<label class="muted">ジャンル <select id="genreSel" data-testid="select-genre" ${currentRun.id ? '' : 'disabled'}>
+      ${g ? '' : '<option value="">判定中…</option>'}${GENRES.map(x => `<option ${x === g ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+    <span class="muted small">（自動判定。違っていたら直せます。傾向のジャンル別成績に使います）</span>
+    <span class="grow1"></span>
+    <span class="muted">書き出す</span>
+    <button id="exMd" data-testid="button-export-md">Markdown</button>
+    <button id="exHtml" data-testid="button-export-html">HTML</button>
+    <button id="exCopy" data-testid="button-export-copy">コピー</button>`;
+  $('#genreSel').onchange = e => { currentRun.genre = e.target.value; saveExtra({genre: currentRun.genre}); };
+  $('#exMd').onclick = () => download(fileBase() + '.md', exportMd(), 'text/markdown');
+  $('#exHtml').onclick = () => download(fileBase() + '.html', exportHtml(), 'text/html');
+  $('#exCopy').onclick = async e => {
+    try { await navigator.clipboard.writeText(exportMd()); e.target.textContent = 'コピーしました'; }

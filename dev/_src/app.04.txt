@@ -1,0 +1,263 @@
+    if (srcs.length) L.push('### 参考にしたページ', '', ...srcs.map(s => `- [${String(s.title || s.url).replace(/[\[\]\n]/g, ' ')}](${s.url})`), '');
+  });
+  return L.join('\n').trim() + '\n';
+}
+function mdxDownload(name, text) {
+  const url = URL.createObjectURL(new Blob([text], {type: 'text/markdown;charset=utf-8'}));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; a.style.display = 'none';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+async function mdxCopyText(text) {
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (e) {}
+  try {
+    const t = document.createElement('textarea');
+    t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy'); t.remove(); return !!ok;
+  } catch (e) { return false; }
+}
+function mdxShowBox(card, text) {
+  if (!card) return;
+  let t = card.querySelector('.mdxbox');
+  if (!t) { t = document.createElement('textarea'); t.className = 'mdxbox'; t.readOnly = true; t.rows = 8; t.style.cssText = 'width:100%;margin-top:8px'; card.appendChild(t); }
+  t.value = text; t.focus(); t.select();
+}
+document.addEventListener('click', async e => {
+  const b = e.target && e.target.closest ? e.target.closest('.mdcp') : null;
+  if (!b) return;
+  const card = b.closest('article.card'), st = $('#status');
+  const item = currentRun && (currentRun.items || []).find(x => x.card === card);
+  if (!item || !turnsOf(item).some(u => (u.text && u.text.trim()) || u.error)) { if (st) st.textContent = 'コピーできる回答がまだありません'; return; }
+  const text = mdxBuild(item, currentRun), orig = b.textContent;
+  const ok = await mdxCopyText(text);
+  if (!ok) mdxShowBox(card, text);
+  b.textContent = ok ? 'コピーしました' : '下の文章を選んでコピーしてください';
+  setTimeout(() => { b.textContent = orig; }, 2500);
+  if (st) st.textContent = ok ? 'Markdownをコピーしました（「MD保存」のファイルと同じ内容です）' : 'コピーできませんでした。カードの下に出した文章を選んでコピーするか、「MD保存」を使ってください';
+});
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('.mddl') : null;
+  if (!b) return;
+  const card = b.closest('article.card'), st = $('#status');
+  const item = currentRun && (currentRun.items || []).find(x => x.card === card);
+  if (!item || !turnsOf(item).some(u => (u.text && u.text.trim()) || u.error)) { if (st) st.textContent = '保存できる回答がまだありません'; return; }
+  const name = mdxName(item, currentRun);
+  mdxDownload(name, mdxBuild(item, currentRun));
+  if (st) st.textContent = `Markdownで保存しました: ${name}`;
+});
+// ---------- エラーをコピー（このチャットに貼って、直してもらうため） ----------
+// APIキーは含めない。キーに見える文字列は *** に置き換える
+const KD_ERRORS = [];
+function kdNoteError(kind, msg) {
+  KD_ERRORS.push({at: Date.now(), kind, msg: String(msg == null ? '' : msg).slice(0, 400)});
+  if (KD_ERRORS.length > 20) KD_ERRORS.shift();
+}
+window.addEventListener('error', e => kdNoteError('画面のエラー', `${e.message || ''}${e.filename ? ` (${String(e.filename).split('/').pop()}:${e.lineno || 0})` : ''}`));
+window.addEventListener('unhandledrejection', e => kdNoteError('未処理のエラー', (e.reason && e.reason.message) || e.reason));
+const kdMask = s => String(s)
+  .replace(/Bearer\s+\S+/gi, 'Bearer ***')
+  .replace(/(api[-_ ]?key|authorization|token)(["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, '$1$2***')
+  .replace(/\b(?:sk-|xai-|AIza|key-)[A-Za-z0-9_-]{6,}/g, '***')
+  .replace(/\b[A-Za-z0-9]{32,}\b/g, '***');
+function kdUnitLines(label, u) {
+  const out = [`■ ${label}`, `  エラー: ${u.error}`];
+  if (u.notes && u.notes.length) out.push(`  注記: ${u.notes.join(' / ')}`);
+  const meta = [];
+  if (u.seconds != null) meta.push(`${u.seconds}秒`);
+  if (u.usage && (u.usage.in != null || u.usage.out != null)) meta.push(`入力${u.usage.in ?? '?'}・出力${u.usage.out ?? '?'}トークン`);
+  if (u.search === false) meta.push('検索なし'); else if (u.searches) meta.push(`検索${u.searches}回`);
+  if (u.pending) meta.push('バッチ処理中');
+  if (u.bgId) meta.push(`バックグラウンド実行ID: ${u.bgId}（${u.bgDone ? '取得済み' : '未取得'}）`);
+  if (u.text && u.text.trim()) meta.push(`途中までの回答${u.text.trim().length}文字`);
+  if (u.opt) meta.push(`設定: ${u.opt}`);
+  if (meta.length) out.push(`  状況: ${meta.join(' ・ ')}`);
+  return out;
+}
+function kdReport(onlyItem) {
+  const L = [], at = new Date();
+  L.push('【ai-kurabe 診断情報】');
+  L.push(`日時: ${at.toLocaleString('ja-JP')}（${at.toISOString()}）`);
+  const vers = [...document.scripts].map(s => /\/(app|backend|extras)\.js\?v=([\w.-]+)/.exec(s.src || '')).filter(Boolean).map(m => `${m[1]}.js ${m[2]}`);
+  L.push(`版: ${vers.join(' / ') || '不明'}`);
+  L.push(`ブラウザ: ${navigator.userAgent}`);
+  L.push(`画面幅: ${window.innerWidth}px ・ 通信: ${navigator.onLine === false ? 'オフライン' : 'オンライン'}`);
+  const sw = [['searchToggle', 'Web検索'], ['deepToggle', 'ディープリサーチ'], ['batchToggle', 'あとで安く'], ['bgToggle', '閉じても続ける']];
+  L.push('スイッチ: ' + sw.map(([id, name]) => `${name} ${$('#' + id) && $('#' + id).checked ? 'オン' : 'オフ'}`).join(' / '));
+  const run = currentRun;
+  if (run) {
+    const prompt = String(run.prompt || '').replace(/\s+/g, ' ');
+    L.push(`質問: ${prompt.slice(0, 120)}${prompt.length > 120 ? '…' : ''}`);
+    const all = run.items || [], items = onlyItem ? [onlyItem] : all, bad = [];
+    for (const it of items) for (const u of turnsOf(it)) if (u && u.error) bad.push([`${LABEL[it.provider] || it.provider} ${it.model}${it.rep ? ` #${it.rep}` : ''}${u === it ? '' : `（${u.kind === 'debate' ? '討論' : '続けての質問'}）`}`, u]);
+    L.push(`回答${onlyItem ? '（このカードだけ）' : `${all.length}件のうち`}、エラー ${bad.length}件`);
+    for (const [label, u] of bad) L.push(...kdUnitLines(label, u));
+    if (!onlyItem && run.judge && Array.isArray(run.judge.judges)) for (const j of run.judge.judges) if (j && j.error) L.push(`■ 審査員 ${[j.provider, j.model].filter(Boolean).join(' ')}`, `  エラー: ${j.error}`);
+  } else L.push('回答: まだありません');
+  const st = $('#status') && $('#status').textContent;
+  if (st) L.push(`画面の表示: ${st.slice(0, 200)}`);
+  if (KD_ERRORS.length) {
+    L.push(`画面で起きたエラー ${KD_ERRORS.length}件（新しい順）:`);
+    for (const r of KD_ERRORS.slice().reverse()) L.push(`  ${new Date(r.at).toLocaleTimeString('ja-JP')} ${r.kind}: ${r.msg}`);
+  }
+  return kdMask(L.join('\n'));
+}
+async function kdCopy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove();
+    return !!ok;
+  } catch { return false; }
+}
+function kdShowBox(text) {
+  let box = document.getElementById('kdiagBox');
+  if (!box) {
+    box = document.createElement('textarea'); box.id = 'kdiagBox'; box.readOnly = true; box.rows = 8;
+    box.style.cssText = 'width:100%;box-sizing:border-box;margin:6px 0;font-size:12px';
+    const st = $('#status'); if (st) st.after(box); else document.body.appendChild(box);
+  }
+  box.value = text; box.focus(); box.select();
+}
+async function kdCopyDiag(btn, onlyItem) {
+  const text = kdReport(onlyItem), orig = btn.textContent;
+  const ok = await kdCopy(text);
+  if (ok) { const box = document.getElementById('kdiagBox'); if (box) box.remove(); }
+  else kdShowBox(text);
+  btn.textContent = ok ? 'コピーしました' : '下の文章を選んでコピーしてください';
+  setTimeout(() => { btn.textContent = orig; }, 2500);
+  return ok;
+}
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('.errcopy') : null;
+  if (!b) return;
+  const card = b.closest('article.card');
+  kdCopyDiag(b, (currentRun && (currentRun.items || []).find(x => x.card === card)) || null);
+});
+(function kdAddButton() {
+  const st = $('#status');
+  if (!st || document.getElementById('kdiagCopy')) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.id = 'kdiagCopy'; b.className = 'link'; b.textContent = '診断をコピー';
+  b.title = 'エラーの内容と状況をコピーします。このチャットに貼ると、原因を調べて直せます（APIキーは含みません）';
+  b.dataset.testid = 'button-copy-diagnostic';
+  b.addEventListener('click', () => kdCopyDiag(b, null));
+  st.after(b);
+})();
+const fmtSec = s => s >= 120 ? `${Math.floor(s / 60)}分${Math.round(s % 60)}秒` : `${s}秒`;
+function metaParts(u, item) {
+  const parts = [];
+  if (u.seconds != null) parts.push(fmtSec(u.seconds));
+  if (item.deep) parts.push('ディープリサーチ');
+  if (u.opt) parts.push(u.opt);
+  if (u.search === false) parts.push('検索なし');
+  else if (u.searches) parts.push(`検索${u.searches}回`);
+  if (u.usage && (u.usage.in != null || u.usage.out != null)) parts.push(`入力${u.usage.in ?? '?'} / 出力${u.usage.out ?? '?'}トークン`);
+  const c = costOf(item.model, u.usage, u.at);
+  if (c != null) { const y = c * 150; parts.push(`約 $${c >= 0.01 ? c.toFixed(3) : c >= 1e-5 ? +c.toPrecision(2) : '0.00001未満'}（${y >= 0.01 ? '約' + (+y.toPrecision(2)) + '円' : '0.01円未満'}）`); }
+  return parts.join(' ・ ');
+}
+function paintResult(u) {
+  const item = PARENT.get(u) || u, el = EL.get(u);
+  if (!el) return;
+  const {body, meta} = el;
+  let html = u.thoughts && u.thoughts.trim()
+    ? `<details class="thoughts"><summary>思考の要約（${u.thoughts.trim().length.toLocaleString()}文字）</summary><div>${md(u.thoughts.trim())}</div></details>` : '';
+  html += u.text ? md(u.text) : '';
+  if (u.pending) html += `<div class="pendbox"><span class="clock" aria-hidden="true"></span><span>バッチで処理中です（約半額）。結果は数分〜最大24時間後に届き、自動で表示されます。このページを閉じても大丈夫です。</span></div>`;
+  if (u.error) html += `<p class="err">${esc(u.error)} <button type="button" class="link errcopy" data-testid="button-copy-error">エラーをコピー</button></p>`;
+  if (u.notes && u.notes.length) html += `<p class="note">${u.notes.map(esc).join(' / ')}</p>`;
+  if (u.sources && u.sources.length) {
+    html += `<details class="srcs"><summary>参考にしたページ ${u.sources.length}件</summary><ol>` +
+      u.sources.map(s => `<li><a href="${esc(safeSourceUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('') + '</ol></details>';
+  }
+  body.innerHTML = html || '<span class="muted">（空の回答）</span>';
+  body.querySelectorAll('a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
+  body.querySelectorAll('table').forEach(t => {
+    if (t.parentElement.classList.contains('tw')) return;
+    const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t);
+  });
+  meta.textContent = metaParts(u, item);
+}
+// 会話の履歴（このターンより前のやり取り）
+function historyFor(item, u) {
+  const ts = turnsOf(item), idx = ts.indexOf(u), h = [];
+  for (let i = 0; i < idx; i++) {
+    h.push({role: 'user', content: i === 0 ? currentRun.prompt : ts[i].sent});
+    h.push({role: 'assistant', content: ts[i].text || '（回答なし）'});
+  }
+  return h;
+}
+
+async function runOne(u, signal) {
+  const item = PARENT.get(u) || u, {body, meta} = EL.get(u);
+  const isSub = u !== item;
+  u.pending=false;delete u.batchId;delete u.bgId;delete u.bgDone;
+  u.text = ''; u.error = null; u.notes = []; u.usage = null; u.seconds = null; u.thinking = false;
+  u.searches = 0; u.sources = []; u.thoughts = ''; u._tp = 0; if (u.search == null) u.search = $('#searchToggle').checked;
+  if (item.deep) u.search = true;
+  u.at = Date.now();
+  u.opt = item.provider === 'gemini' && item.deep ? '' : optLabel(item.provider);
+  body.innerHTML = `<span class="spin"></span> <span class="muted">${item.deep ? 'ディープリサーチ中…（数分〜数十分かかります）' : '回答中…'}</span>`;
+  meta.textContent = '';
+  let painted=0,streamComplete=false;
+  try {
+    const r = await fetch(API + '/api/ask', {method: 'POST', signal, credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({provider: item.provider, model: item.model, prompt: isSub ? u.sent : currentRun.prompt,
+        history: isSub ? historyFor(item, u) : [], search: u.search, deep: !!item.deep, bg: !!item.bg && !isSub, options: optionsFor(item.provider)})});
+    if (!r.ok) { let m = `HTTP ${r.status}`; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const ln = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!ln) continue;
+        let ev; try { ev = JSON.parse(ln); } catch { continue; }
+        if (ev.replace != null) { u.text = ev.replace; painted = -100; }   // 失敗した試行の分を取り消す
+        if (ev.t) u.text += ev.t;
+        if (ev.usage) u.usage = ev.usage;
+        if (ev.note) u.notes.push(ev.note);
+        if (ev.error) u.error = ev.error;
+        if(ev.done){u.seconds=ev.seconds;streamComplete=true;}
+        if (ev.bg) { u.bgId = ev.bg; saveCurrent(currentRun).catch(() => {}); }   // 実行IDを先に履歴へ保存する（閉じても、開き直せば結果を取りに行ける）
+        if (ev.ping != null && !u.text) {
+          const el = body.querySelector('.elapsed') || body.appendChild(Object.assign(document.createElement('span'), {className: 'muted elapsed'}));
+          el.textContent = ev.ping >= 120 ? `（${Math.floor(ev.ping / 60)}分${ev.ping % 60}秒経過）` : `（${ev.ping}秒経過）`;
+        }
+        if (ev.th) u.thoughts += ev.th;
+        if (ev.searches) u.searches = ev.searches;
+        if (ev.sources) u.sources = ev.sources;
+        if ((ev.phase || ev.searches) && !u.text) {
+          if (ev.phase === 'thinking') u.thinking = true;
+          const what = item.deep ? `ディープリサーチ中…${u.searches ? `（検索${u.searches}回）` : ''}（数分〜数十分かかります）`
+            : u.searches ? `Web検索中…（${u.searches}回目）` : ev.phase === 'searching' ? 'Web検索中…' : '考え中…（思考型モデルは本文が出るまで時間がかかります）';
+          body.innerHTML = `<span class="spin"></span> <span class="muted">${what}</span>`;
+        }
+      }
+      if (!u.text && u.thoughts && u.thoughts.length - (u._tp || 0) > 40) {
+        u._tp = u.thoughts.length;
+        const tail = u.thoughts.slice(-400);
+        body.innerHTML = `<span class="spin"></span> <span class="muted">${item.deep ? `ディープリサーチ中…${u.searches ? `（検索${u.searches}回）` : ''}` : '考え中…'}</span><div class="thlive">${esc(tail)}</div>`;
+      }
+      if (!u.text) { if (painted < 0) painted = 0; }
+      else if (Math.abs(u.text.length - painted) > 40 || u.error || painted < 0) {
+        painted = u.text.length;
+        body.innerHTML = md(u.text) + '<span class="spin"></span>';
+      }
+    }
+    if (u.bgId && streamComplete && !(u.error && BG_CUT.test(u.error))) u.bgDone = true;
+    if(!streamComplete)throw Error('完了通知の前に通信が終了しました。途中の回答です。');
+  } catch (e) {
+    u.error = signal.aborted ? '停止しました'
+      : /load failed|failed to fetch|network|networkerror/i.test(e.message)
+        ? `通信が途中で切れました（${e.message}）。「再実行」で答え直せます。`
+        : e.message;
+  }
