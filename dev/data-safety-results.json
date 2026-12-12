@@ -1,7 +1,7 @@
 {
   "suite": "data-safety",
-  "source_commit": "cc18c2f3898798c01eae7cdc67dc8cd95b37d218",
-  "backend_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
+  "source_commit": "272ce1e573d5a76d120397fe8dfad0479b2a20b7",
+  "backend_sha256": "ea0b18cde941c15c1c665ac1f7a9a1b9c98bbe7ea397599b30b91cda918857de",
   "checks": [
     {
       "engine": "chromium",
