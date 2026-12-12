@@ -37,7 +37,7 @@ async def wait_js(page,fn,timeout=30000):
         await asyncio.sleep(0.05)
 
 async def run_variant(browser, engine, width, report):
-    context=await browser.new_context(viewport={'width':width,'height':900})
+    context=await browser.new_context(viewport={'width':width,'height':900},is_mobile=width<500,has_touch=width<500,device_scale_factor=3 if width<500 else 1)
     state={'mode':'normal','calls':[],'blocked':[]}
     errors=[]
     async def route(rt):
