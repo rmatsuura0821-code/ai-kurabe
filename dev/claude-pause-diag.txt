@@ -1,0 +1,18 @@
+new=success old=success negative=success
+--- new.err
+--- old.err
+--- neg.json
+{
+  "suite": "claude-pause",
+  "source": "/tmp/backend.orig.js",
+  "total": 1,
+  "passed": 0,
+  "failed": 1,
+  "results": [
+    {
+      "name": "Claude pause_turn continuation keeps earlier search blocks",
+      "passed": false,
+      "error": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n-   'server_tool_use:srvtoolu_A',\n    'web_search_tool_result:srvtoolu_A',\n    'server_tool_use:srvtoolu_B'\n  ]\n"
+    }
+  ]
+}

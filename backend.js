@@ -555,7 +555,7 @@ async function* streamAnthropic(c, key, model, prompt, search = true, o = {}, de
   }
   let userMax = num(o.maxOut, true);
   const orig = asMsgs(prompt);
-  let messages = orig;
+  let messages = orig, acc = [];
   const usage = {in: 0, out: 0};
   let searches = 0; const seen = new Set(), sources = [];
   let gotText = false, thought = false;
@@ -632,7 +632,8 @@ async function* streamAnthropic(c, key, model, prompt, search = true, o = {}, de
     }
     if (stop === 'pause_turn') {
       const content = Object.keys(blocks).map(Number).sort((a, b) => a - b).map(k => blocks[k]);
-      messages = [...orig, {role: 'assistant', content}];
+      acc = acc.concat(content);
+      messages = [...orig, {role: 'assistant', content: acc}];
       continue;
     }
     break;
