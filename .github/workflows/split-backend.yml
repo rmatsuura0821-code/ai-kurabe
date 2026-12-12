@@ -1,0 +1,48 @@
+name: Split backend.js into readable chunks
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/split-backend.yml
+permissions:
+  contents: write
+jobs:
+  split:
+    if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write read-only chunks of backend.js
+        shell: python
+        run: |
+          import pathlib
+          lines = pathlib.Path('backend.js').read_text(encoding='utf-8').splitlines(keepends=True)
+          out = pathlib.Path('dev/_src')
+          out.mkdir(parents=True, exist_ok=True)
+          chunks, cur, size, start = [], [], 0, 1
+          for number, line in enumerate(lines, 1):
+              if cur and size + len(line) > 15000:
+                  chunks.append((start, number - 1, ''.join(cur)))
+                  cur, size, start = [], 0, number
+              cur.append(line)
+              size += len(line)
+          if cur:
+              chunks.append((start, len(lines), ''.join(cur)))
+          index = ['backend.js split into read-only chunks\n']
+          for i, (a, b, text) in enumerate(chunks, 1):
+              name = 'backend.%02d.txt' % i
+              (out / name).write_text(text, encoding='utf-8')
+              first = [l.strip()[:60] for l in text.splitlines() if l.startswith('async function') or l.startswith('function')][:6]
+              index.append('%s: lines %d-%d | %s\n' % (name, a, b, ' ; '.join(first)))
+          (out / 'INDEX-backend.txt').write_text(''.join(index), encoding='utf-8')
+      - name: Commit the chunks only
+        run: |
+          set -euo pipefail
+          git add dev/_src
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Add temporary readable chunks of backend.js'
+          git pull --rebase origin main
+          git push origin HEAD:main
