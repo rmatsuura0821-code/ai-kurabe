@@ -1,6 +1,6 @@
 {
   "suite": "data-safety",
-  "source_commit": "87a1b5223e74912d8b3356b5fdb432d4e9bdccdd",
+  "source_commit": "565fe68e6f3e966e1b7270117ed02324fa4f07a8",
   "backend_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
   "checks": [
     {
