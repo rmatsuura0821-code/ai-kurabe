@@ -1,0 +1,112 @@
+name: Add low-effort retry for output-limit stops
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/add-low-effort-retry.yml
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: add-low-effort-retry
+  cancel-in-progress: false
+jobs:
+  patch:
+    if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply the guarded patch and check syntax and helper behavior
+        shell: python
+        run: |
+          import hashlib, pathlib, re, subprocess, tempfile
+          p = pathlib.Path('app.js')
+          raw = p.read_bytes()
+          text = raw.decode('utf-8')
+          if 'function lowRetryBtn' in text:
+              print('already applied')
+              raise SystemExit(0)
+          sha = hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest()
+          assert sha == '7d110b3982ef17f6ee7bc4baf924fa7adf0a158e', 'app.js changed; refusing to patch'
+          DEFS = r"""const OUT_LIMIT = /出力.{0,6}上限|上限.{0,10}トークン|max[_ ]?tokens|max_output|output (?:token )?limit|incomplete/i;
+          function lowerEffort(p, o) {
+            const r = {...o};
+            if (p === 'gemini') { if (!r.level || r.level === 'XHIGH' || r.level === 'HIGH') r.level = 'MEDIUM'; return r; }
+            if (r.effort === undefined || r.effort === '' || r.effort === 'high') r.effort = 'medium'; else delete r.effort;
+            return r;
+          }
+          function lowRetryBtn(u) {
+            const hit = u.error && u.error !== '停止しました' && (OUT_LIMIT.test(u.error) || (u.usage && u.usage.out >= 100000));
+            return hit ? ' <button type="button" class="link lowretry" data-testid="button-retry-low-effort">努力レベルを下げて再実行</button>' : '';
+          }
+          """
+          HANDLER = r"""document.addEventListener('click', e => {
+            const b = e.target && e.target.closest ? e.target.closest('.lowretry') : null;
+            if (!b) return;
+            const card = b.closest('article.card');
+            const item = currentRun && (currentRun.items || []).find(x => x.card === card);
+            const u = item && turnsOf(item).find(t => { const el = EL.get(t); return el && el.body.contains(b); });
+            if (!u) return;
+            exclusiveOperation(async () => {
+              u._lowEffort = true;
+              try { await runOne(u, new AbortController().signal); } finally { delete u._lowEffort; }
+              if (currentRun) { await saveCurrent(); renderAfter(); }
+            }, []);
+          });
+          """
+          edits = [
+            ("bg: !!item.bg && !isSub, options: optionsFor(item.provider)})});",
+             "bg: !!item.bg && !isSub, options: u._lowEffort ? lowerEffort(item.provider, optionsFor(item.provider)) : optionsFor(item.provider)})});"),
+            ("  if (item.deep) u.search = true;\n  u.at = Date.now();",
+             "  if (item.deep) u.search = true;\n  if (u._lowEffort) u.notes.push('努力レベルを下げて再実行しました');\n  u.at = Date.now();"),
+            ("const fmtSec = s =>", DEFS + "const fmtSec = s =>"),
+            ("エラーをコピー</button></p>", "エラーをコピー</button>${lowRetryBtn(u)}</p>"),
+            ("(function kdAddButton() {", HANDLER + "(function kdAddButton() {"),
+          ]
+          for old, new in edits:
+              assert text.count(old) == 1, 'Unexpected anchor count: ' + old[:40]
+              text = text.replace(old, new)
+          html = pathlib.Path('index.html').read_text(encoding='utf-8')
+          assert len(re.findall(r'\./app\.js\?v=[\w.-]+', html)) == 1, 'app.js version tag not unique'
+          html = re.sub(r'\./app\.js\?v=[\w.-]+', './app.js?v=20261212-lowretry', html)
+          TEST = "const assert = require('assert');\n" + DEFS + r"""
+          assert.deepStrictEqual(lowerEffort('anthropic', {effort: 'max'}), {});
+          assert.deepStrictEqual(lowerEffort('anthropic', {}), {effort: 'medium'});
+          assert.strictEqual(lowerEffort('anthropic', {effort: 'high'}).effort, 'medium');
+          assert.strictEqual(lowerEffort('gemini', {level: 'XHIGH'}).level, 'MEDIUM');
+          const o = {effort: 'max'}; lowerEffort('openai', o); assert.strictEqual(o.effort, 'max');
+          assert.ok(lowRetryBtn({error: '出力上限（128,000トークン）で停止しました'}).includes('lowretry'));
+          assert.ok(lowRetryBtn({error: 'stopped: max_tokens reached'}).includes('lowretry'));
+          assert.ok(lowRetryBtn({error: 'x', usage: {out: 128000}}).includes('lowretry'));
+          assert.strictEqual(lowRetryBtn({error: '停止しました'}), '');
+          assert.strictEqual(lowRetryBtn({error: 'HTTP 401'}), '');
+          assert.strictEqual(lowRetryBtn({error: null}), '');
+          console.log('low-effort helper checks passed');
+          """
+          with tempfile.TemporaryDirectory() as d:
+              q = pathlib.Path(d) / 'app.js'
+              q.write_text(text, encoding='utf-8')
+              subprocess.run(['node', '--check', str(q)], check=True)
+              t = pathlib.Path(d) / 'helper-test.cjs'
+              t.write_text(TEST, encoding='utf-8')
+              subprocess.run(['node', str(t)], check=True)
+          p.write_text(text, encoding='utf-8')
+          pathlib.Path('index.html').write_text(html, encoding='utf-8')
+      - name: Commit app.js and index.html only
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check
+          git add app.js index.html
+          if git diff --cached --quiet; then exit 0; fi
+          git diff --cached --stat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Add a low-effort retry button for answers stopped by the output limit'
+          git push origin HEAD:main
+          for wf in browser-safety-smoke.yml data-safety-smoke.yml stream-recovery-regression.yml; do
+            gh workflow run "$wf" --ref main
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
