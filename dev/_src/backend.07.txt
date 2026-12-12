@@ -1,0 +1,264 @@
+    const ranked = agg.map((g, i) => i).filter(i=>keep(info[i])&&agg[i].overall!=null).sort((x, y) => agg[y].overall - agg[x].overall);
+    const rank = {};
+    ranked.forEach((i, pos) => {
+      const prev = pos ? ranked[pos - 1] : null;
+      rank[i] = prev != null && Math.abs(agg[i].overall - agg[prev].overall) < 1e-9 ? rank[prev] : pos + 1;
+    });
+    const same = {};
+    answers.forEach((a, ai) => {
+      const r = info[ai];
+      if (!keep(r) || !agg[ai].use.length) return;
+      const k = `${a.provider}:${a.model}` + (r.deep ? ':deep' : '');
+      if (agg[ai].overall != null) {
+        (same[k] = same[k] || []).push(agg[ai].overall);
+        const gm = gmat[gRun] = gmat[gRun] || {};
+        (gm[k] = gm[k] || []).push(agg[ai].overall);
+      }
+      const m = models[k] = models[k] || {provider: a.provider, model: a.model, isDeep: !!r.deep, runs: 0, evals: 0, selfOnly: 0,
+        crit: Object.fromEntries(CRITS.map(c => [c, []])), ranks: [], field: [], wins: 0, in: [], out: [], sec: [], len: [], comments: [], deep: 0, search: 0, spread: []};
+      m.runs += 1;
+      m.evals += agg[ai].use.length;
+      m.selfOnly += agg[ai].others ? 0 : 1;
+      for (const c of CRITS) { const v = mean(agg[ai].use.map(([, x]) => score(x[c]))); if (v != null) m.crit[c].push(v); }
+      if (ai in rank && ranked.length >= 2) { m.ranks.push(rank[ai]); m.field.push(ranked.length); m.wins += rank[ai] === 1 ? 1 : 0; }
+      const u = r.usage || {};
+      if (u.in != null || u.out != null) { m.in.push(u.in || 0); m.out.push(u.out || 0); }
+      if (r.seconds != null) m.sec.push(r.seconds);
+      if (r.text) m.len.push(r.text.length);
+      m.deep += r.deep ? 1 : 0;
+      m.search += r.search !== false ? 1 : 0;
+      for (const [j, x] of agg[ai].use) if (x.good || x.bad) m.comments.push({at: run.at, run: run.id, judge: `${j.provider}:${j.model}`, score: score(x.overall), good: x.good || '', bad: x.bad || ''});
+    });
+    for (const [k, v] of Object.entries(same)) if (v.length >= 2 && models[k]) models[k].spread.push(Math.max(...v) - Math.min(...v));
+    for (const j of jl) {
+      const k = `${j.provider}:${j.model}`;
+      const g = judges[k] = judges[k] || {provider: j.provider, model: j.model, runs: 0, given: [], selfDiff: [], dev: []};
+      g.runs += 1;
+      answers.forEach((a, ai) => {
+        const v = score((sc(j, ai) || {}).overall);
+        if (v == null) return;
+        g.given.push(v);
+        const rest = mean(jl.filter(o => o !== j).map(o => score((sc(o, ai) || {}).overall)));
+        if (rest != null) { g.dev.push(Math.abs(v - rest)); if (a.provider === j.provider) g.selfDiff.push(v - rest); }
+      });
+    }
+  }
+  const outModels = Object.values(models).map(m => ({
+    provider: m.provider, model: m.model, isDeep: m.isDeep, runs: m.runs, evals: m.evals, selfOnly: m.selfOnly,
+    scores: Object.fromEntries(CRITS.map(c => [c, mean(m.crit[c])])),
+    wins: m.wins, contests: m.ranks.length, avgRank: mean(m.ranks), avgField: mean(m.field),
+    usage: m.in.length ? {in: mean(m.in), out: mean(m.out)} : null,
+    seconds: mean(m.sec), length: mean(m.len), deep: m.deep, search: m.search,
+    comments: m.comments.sort((a, b) => b.at - a.at).slice(0, 6), spread: mean(m.spread), spreadN: m.spread.length,
+  })).sort((a, b) => (b.scores.overall || 0) - (a.scores.overall || 0));
+  const outJudges = Object.values(judges).map(g => ({provider: g.provider, model: g.model, runs: g.runs, n: g.given.length,
+    avgGiven: mean(g.given), selfDiff: mean(g.selfDiff), selfN: g.selfDiff.length, dev: mean(g.dev)})).sort((a, b) => b.n - a.n);
+  const genres = {};
+  for (const [g, d] of Object.entries(gmat)) genres[g] = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, {avg: mean(v), n: v.length}]));
+  return {runs: nRuns, models: outModels, judges: outJudges, genres, genreList: GENRES};
+}
+function recommend(q) {
+  const g = classify(q);
+  let st = statsCore(0, 'all', g);
+  let rows = st.models.filter(m => !m.isDeep && m.scores.overall != null), basis = 'genre';
+  if (rows.length < 2) { st = statsCore(0, 'all', ''); rows = st.models.filter(m => !m.isDeep && m.scores.overall != null); basis = 'all'; }
+  return {genre: g, basis, runs: st.runs, models: rows.slice(0, 12)};
+}
+
+// ---------- 同期（GitHubの非公開リポジトリ） ----------
+// runs/<id>.json・batches/<id>.json・settings.json・keys.json（合言葉で暗号化）を置く。
+// 新しく変えたほうを残す（同じ履歴を2台で同時に直した場合は、あとから保存したほうが残る）。
+const b64enc = s => { const b = new TextEncoder().encode(s); let out = ''; for (let i = 0; i < b.length; i += 0x8000) out += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(out); };
+const b64dec = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
+const bytesB64 = b => btoa(String.fromCharCode(...new Uint8Array(b)));
+const b64Bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function deriveKey(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256'}, base, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+}
+async function encryptKeys(obj, pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const k = await deriveKey(pass, salt);
+  const data = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, k, new TextEncoder().encode(JSON.stringify(obj)));
+  return {salt: bytesB64(salt), iv: bytesB64(iv), data: bytesB64(data)};
+}
+async function decryptKeys(e, pass) {
+  const k = await deriveKey(pass, b64Bytes(e.salt));
+  const d = await crypto.subtle.decrypt({name: 'AES-GCM', iv: b64Bytes(e.iv)}, k, b64Bytes(e.data));
+  return JSON.parse(new TextDecoder().decode(d));
+}
+const Sync = (() => {
+  let timer = null, running = null, again = false;
+  const cfg = () => kvGet('sync', null);
+  const on = () => { const c = cfg(); return !!(c && c.token && c.repo); };
+  const status = {state: 'off', at: 0, msg: ''};
+  const emit = (extra = {}) => window.dispatchEvent(new CustomEvent('kurabe-sync', {detail: {...status, on: on(), ...extra}}));
+  function soon() { if (!on()) return; clearTimeout(timer); timer = setTimeout(() => run().catch(() => {}), 4000); }
+  async function gh(method, path, body) {
+    const c = cfg();
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(c.repo || '') || /(^|\/)\.+(\/|$)/.test(c.repo)) throw new Error('リポジトリ名は「ユーザー名/リポジトリ名」の形で入力してください');
+    const r = await realFetch(`${BASE.github}/repos/${c.repo}${path}`, {method, cache: 'no-store',
+      headers: {Authorization: `Bearer ${c.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? {'Content-Type': 'application/json'} : {})},
+      body: body ? JSON.stringify(body) : undefined});
+    if (r.status >= 400) {
+      let m = `GitHub ${r.status}`; try { const j = await r.json(); if (j.message) m += `: ${j.message}`; } catch {}
+      const e = new Error(m); e.status = r.status; throw e;
+    }
+    return r.status === 204 ? {} : r.json();
+  }
+  // ローカルの内容を、リポジトリに置くファイルの形にする
+  async function localFiles() {
+    const files = {};
+    for (const r of RUNS.values()) files[`runs/${r.id}.json`] = r;
+    for (const b of BATCHES.values()) files[`batches/${b.id}.json`] = b;
+    const st = kvGet('stamps', {});
+    const s = {}; for (const f of SYNC_FIELDS) if (KV[f] !== undefined) s[f] = {v: kvGet(f), t: st[f] || 1};
+    files['settings.json'] = s;
+    const c = cfg();
+    if(c.pass&&(Object.keys(keys()).length||st.keys)){
+      const prev = kvGet('keys_enc', null);
+      const t = st.keys || 1;
+      if (prev && prev.t === t && prev.passHash === await passHash(c.pass)) files['keys.json'] = prev.file;
+      else {
+        const file = {t, ...(await encryptKeys(keys(), c.pass))};
+        await kvSet('keys_enc', {t, passHash: await passHash(c.pass), file});
+        files['keys.json'] = file;
+      }
+    }
+    return files;
+  }
+  async function passHash(p) { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('kurabe:' + p)); return bytesB64(d); }
+  async function mergeRemote(path, data, flags) {
+    if (path.startsWith('runs/') || path.startsWith('batches/')) {
+      const isRun = path.startsWith('runs/');
+      validateRecord(data,!isRun);const map=isRun?RUNS:BATCHES;
+      const cur = map.get(data.id);
+      if (!cur || (data._t || 0) > (cur._t || 0)) {
+        if (isRun) { await putRun(data, false); flags.runs.push(data.id); } else { await putBatch(data, false); flags.batches = true; }
+      }
+    } else if (path === 'settings.json') {
+      const st = kvGet('stamps', {});
+      for (const f of SYNC_FIELDS) {
+        const x = data[f];
+        if (x && (x.t || 0) > (st[f] || 0)) { validateSetting(f,x.v);await kvSet(f, x.v); st[f] = x.t; flags.settings = true; }
+      }
+      await kvSet('stamps', st);
+    } else if (path === 'keys.json') {
+      const c = cfg(), st = kvGet('stamps', {});
+      if(!c.pass){flags.keyFail=true;return;}
+      try {
+        const k=await decryptKeys(data,c.pass);validateKeys(k);if((data.t||0)<=(st.keys||0))return;
+        await kvSet('keys', k); st.keys = data.t; await kvSet('stamps', st);
+        await kvSet('keys_enc', {t: data.t, passHash: await passHash(c.pass), file: data});
+        flags.keys = true;
+      } catch { status.msg = 'キーの合言葉が違うため、キーは同期できませんでした'; flags.keyFail = true; }
+    }
+  }
+  async function once() {
+    const flags = {runs: [], batches: false, settings: false, keys: false, keyFail: false};
+    // GitHubとの通信の間は保存用のロックを握らない（同期中も、ほかのタブや保存を待たせないため）。記録の読み書きのときだけロックを取る
+    const c = cfg();
+    const sameCfg = () => { const n = cfg(); return !!n && n.repo === c.repo && n.token === c.token; };
+    let repo = null;
+    {
+      const info = await gh('GET', '');
+      repo = {name: c.repo, branch: info.default_branch || 'main', private: !!info.private};
+      await stateOperation(() => kvSet('sync_repo', repo));
+    }
+    if (!repo.private) throw new Error('このリポジトリは公開されています。履歴やキーが見えてしまうため、非公開（Private）のリポジトリを指定してください');
+    let head = null;
+    try { head = (await gh('GET', `/git/ref/heads/${repo.branch}`)).object.sha; }
+    catch (e) {
+      if (e.status !== 409 && e.status !== 404) throw e;
+      // 空のリポジトリ: 最初のファイルを置いて始める
+      await gh('PUT', '/contents/README.md', {message: '同期を開始', content: b64enc('AIモデル くらべ の同期データです。手で編集しないでください。\n'), branch: repo.branch});
+      head = (await gh('GET', `/git/ref/heads/${repo.branch}`)).object.sha;
+    }
+    const commit = await gh('GET', `/git/commits/${head}`);
+    const tree = await gh('GET', `/git/trees/${commit.tree.sha}?recursive=1`);
+    const remote = {};
+    for (const e of tree.tree || []) if (e.type === 'blob' && /^(runs\/|batches\/|settings\.json$|keys\.json$)/.test(e.path)) remote[e.path] = e.sha;
+    const known = await stateOperation(() => kvGet('sync_shas', {}));
+    // 取り込み（ダウンロードと形式の確認はロックの外で行う）
+    const changed=Object.keys(remote).filter(p=>p==='keys.json'||remote[p] !== (known[p]||{}).sha);
+    const got=[];
+    for(const p of changed){
+        const blob = await gh('GET', `/git/blobs/${remote[p]}`);
+        let data;try{data=JSON.parse(b64dec(blob.content));if(p==='settings.json'||p==='keys.json'){if(!isObj(data))throw Error('形式が不正です');if(p==='settings.json')for(const f of SYNC_FIELDS)if(data[f]){if(!isObj(data[f]))throw Error('形式が不正です');validateSetting(f,data[f].v);}}else validateRecord(data,p.startsWith('batches/'));}catch{flags.bad=(flags.bad||0)+1;continue;}
+        got.push([p,data]);
+    }
+    // ロックを取って、最新の記録に取り込み、送り出す内容をその場で文字にして控える（あとから変わっても混ざらないように）
+    const up = await stateOperation(async () => {
+      if (!sameCfg()) throw new Error('同期の設定が変わったため、今回の同期を中断しました');
+      const synced = kvGet('sync_shas', {});
+      for (const [p, data] of got) {
+        await mergeRemote(p,data,flags);if(p==='keys.json'&&flags.keyFail)continue;
+        synced[p] = {sha: remote[p], h: await hashOf(data)};
+      }
+      await kvSet('sync_shas', synced);
+      // 送り出し（内容が前回同期したときと違うものだけ）
+      const files = await localFiles();
+      if (flags.keyFail) delete files['keys.json'];   // 合言葉が違う端末からは、キーを上書きしない
+      const up = [];
+      for (const [p, data] of Object.entries(files)) {
+        const h = await hashOf(data);
+        if (!remote[p] || (synced[p] || {}).h !== h) up.push([p, JSON.stringify(data), h]);
+      }
+      return up;
+    });
+    if (up.length) {
+      const nt = await gh('POST', '/git/trees', {base_tree: commit.tree.sha, tree: up.map(([p, d]) => ({path: p, mode: '100644', type: 'blob', content: d}))});
+      const nc = await gh('POST', '/git/commits', {message: `同期 ${new Date().toISOString()}（${up.length}件）`, tree: nt.sha, parents: [head]});
+      try { await gh('PATCH', `/git/refs/heads/${repo.branch}`, {sha: nc.sha, force: false}); }
+      catch (e) { if (e.status === 422 || e.status === 409) { again = true; return flags; } throw e; }
+      const t2 = await gh('GET', `/git/trees/${nt.sha}?recursive=1`);
+      const m = Object.fromEntries((t2.tree || []).map(e => [e.path, e.sha]));
+      await stateOperation(async () => {
+        if (!sameCfg()) return;
+        const synced = kvGet('sync_shas', {});
+        for (const [p, , h] of up) if (m[p]) synced[p] = {sha: m[p], h};
+        await kvSet('sync_shas', synced);
+      });
+    }
+    flags.pushed = up.length;
+    return flags;
+  }
+  async function hashOf(obj) {
+    const d = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(JSON.stringify(obj)));
+    return bytesB64(d).slice(0, 16);
+  }
+  function run() {
+    if (!on()) return Promise.resolve(null);
+    if (running) { again = true; return running; }
+    status.state = 'syncing'; emit();
+    return running = (async () => {
+      let flags = {runs: []};
+      try {
+        for (let i = 0; i < 4; i++) {
+          again = false;
+          const f=await once();
+          flags = {...flags, ...f, runs: flags.runs.concat(f.runs || [])};
+          if (!again) break;
+        }
+        status.state = 'ok'; status.at = Date.now();
+        if (!flags.keyFail) status.msg = flags.bad ? `同期済み（同期先の不正なファイル${flags.bad}件は読み飛ばしました）` : '';
+        if (flags.keys) refreshModels().catch(() => {});
+      } catch (e) {
+        status.state = 'error'; status.msg = e.message;
+      }
+      emit({changes: flags});
+      return flags;
+    })().finally(() => { running = null; });
+  }
+  return {soon,run,on,cfg,status,emit,idle:()=>running};
+})();
+// 画面に戻ったときと、開いている間は2分ごとに同期する
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { Sync.run().catch(() => {}); maybeRefreshModels(); } });
+setInterval(() => { if (!document.hidden) Sync.run().catch(() => {}); }, 120000);
+
+// ---------- 書き出し・読み込み（バックアップ） ----------
+async function exportAll(withKeys) {
+  await ready();
+  const out = {app: 'ai-kurabe', version: 1, at: now(), runs: liveRuns(), batches: liveBatches(), settings: {}};
+  for (const f of SYNC_FIELDS) out.settings[f] = kvGet(f);
+  if (withKeys) out.keys = keys();

@@ -1,0 +1,108 @@
+  return out;
+}
+async function importAll(data) {
+  await ready();
+  if(!data||data.app!=='ai-kurabe'||(data.version!=null&&data.version!==1))throw Error('このアプリの書き出しファイルではありません');
+ if((data.runs!=null&&!Array.isArray(data.runs))||(data.batches!=null&&!Array.isArray(data.batches))||(data.settings!=null&&!isObj(data.settings)))throw Error('バックアップの形式が不正です');
+ for(const r of data.runs||[])validateRecord(r);for(const job of data.batches||[])validateRecord(job,true);
+ for(const f of SYNC_FIELDS)if(data.settings&&data.settings[f]!==undefined)validateSetting(f,data.settings[f]);if(data.keys)validateKeys(data.keys);
+ const runs=[],jobs=[],settings={},st=kvGet('stamps',{});
+ for(const source of data.runs||[]){const r=clone(source),cur=RUNS.get(r.id);if(!cur||(r._t||0)>=(cur._t||0)){r._t=Math.max(r._t||0,Date.now());runs.push(r);}}
+ for(const source of data.batches||[])if(!BATCHES.has(source.id)){const job=clone(source);job._t=Date.now();jobs.push(job);}
+ for(const f of SYNC_FIELDS)if(data.settings&&data.settings[f]!==undefined){settings[f]=clone(data.settings[f]);st[f]=Date.now();}
+ settings.stamps=st;
+ await new Promise((resolve,reject)=>{const req=indexedDB.open('ai-kurabe',1);req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result,tx=db.transaction(['kv','runs','batches'],'readwrite');for(const r of runs)tx.objectStore('runs').put(r);for(const job of jobs)tx.objectStore('batches').put(job);for(const[k,v]of Object.entries(settings))tx.objectStore('kv').put(v,k);tx.oncomplete=()=>{db.close();resolve();};tx.onabort=tx.onerror=()=>{db.close();reject(tx.error||Error('バックアップを保存できませんでした'));};};});
+ await reloadDiskCache();const n=runs.length;
+  Sync.soon();
+  return {runs: n, keysIgnored: !!data.keys};
+}
+
+// ---------- 窓口（以前のサーバーのAPIと同じ形） ----------
+function jsonResp(obj, status = 200) { return new Response(JSON.stringify(obj), {status, headers: {'Content-Type': 'application/json'}}); }
+function httpErr(status, detail) { const e = new Error(detail); e.status = status; return e; }
+async function handle(method, url, body, signal) {
+  await ready();
+  const u = new URL(url, location.origin);
+  const path = u.pathname.replace(/^.*?\/api\//, '/api/'), q = u.searchParams;
+  let m;
+  const B = () => { try { return body ? JSON.parse(body) : {}; } catch { return {}; } };
+  if (path === '/api/settings' && method === 'GET') {
+    maybeRefreshModels();
+    const k = keys();
+    return {keys: Object.fromEntries(PROVIDERS.map(p => [p, mask(k[p] || '')])), selected: kvGet('selected', []),
+      models: Object.assign(Object.fromEntries(PROVIDERS.map(p => [p, []])), kvGet('models', {})), notes: kvGet('notes', {}),
+      options: kvGet('options', {}), judge: kvGet('judge', {}), models_at: kvGet('models_at', 0)};
+  }
+  if (path === '/api/keys' && method === 'POST') {
+    const b = B(), k = keys();
+    for (const p of PROVIDERS) {
+      const v = b[p];
+      if (v == null) continue;
+      if (String(v).trim()) k[p] = String(v).trim(); else delete k[p];
+    }
+    await kvSet('keys', k);
+    const st = kvGet('stamps', {}); st.keys = Date.now(); await kvSet('stamps', st);
+    Sync.soon();
+    return {keys: Object.fromEntries(PROVIDERS.map(p => [p, mask(k[p] || '')]))};
+  }
+  if (path === '/api/selected' && method === 'POST') { await kvSetSynced('selected', B().selected || []); return {ok: true}; }
+  if (path === '/api/options' && method === 'POST') { await kvSetSynced('options', B().options || {}); return {ok: true}; }
+  if (path === '/api/judgecfg' && method === 'POST') { await kvSetSynced('judge', B().judge || {}); return {ok: true}; }
+  if (path === '/api/models/refresh' && method === 'POST') return refreshModels();
+  if (path === '/api/ask' && method === 'POST') return ask(B(), signal);
+  if (path === '/api/batch' && method === 'POST') return createBatch(B());
+  if (path === '/api/batch' && method === 'GET') return listBatches(q);
+  if ((m = /^\/api\/batch\/(\d+)\/applied$/.exec(path)) && method === 'POST') {
+    const b = BATCHES.get(Number(m[1])); if (b) { b.applied = 1; await putBatch(b); } return {ok: true};
+  }
+  if ((m = /^\/api\/batch\/(\d+)$/.exec(path)) && method === 'DELETE') return cancelBatch(Number(m[1]));
+  if (path === '/api/genre') return {genre: classify(q.get('q') || ''), genres: GENRES};
+  if (path === '/api/runs' && method === 'POST') return saveRun(B());
+  if (path === '/api/runs' && method === 'GET') return listRuns(q);
+  if ((m = /^\/api\/runs\/(\d+)$/.exec(path)) && method === 'GET') return getRun(Number(m[1]));
+  if ((m = /^\/api\/runs\/(\d+)$/.exec(path)) && method === 'DELETE') return deleteRun(Number(m[1]));
+  if ((m = /^\/api\/runs\/(\d+)\/data$/.exec(path)) && method === 'PUT') return saveRunData(Number(m[1]), B());
+  if ((m = /^\/api\/runs\/(\d+)\/judge$/.exec(path)) && method === 'PUT') return saveJudge(Number(m[1]), B());
+  if (path === '/api/stats') return statsCore(Number(q.get('days') || 0), q.get('mode') || 'all', q.get('genre') || '');
+  if (path === '/api/recommend') return recommend(q.get('q') || '');
+  if (path === '/api/health') return {ok: true};
+  throw httpErr(404, 'not found');
+}
+window.fetch = async (input, init = {}) => {
+  const url = typeof input === 'string' ? input : input.url;
+  if (!/^\/api\//.test(url)) return realFetch(input, init);
+  try {
+    // 各社との通信をはさむ操作は、全体ではロックを取らない（それぞれの中で、記録の読み書きのときだけロックを取る）
+    const M=(init.method||'GET').toUpperCase();
+    if ((M==='POST'&&/^\/api\/(batch|models\/refresh)(\?|$)/.test(url))||(M==='DELETE'&&/^\/api\/(batch|runs)\/\d+(\?|$)/.test(url))) { const o=await handle(M,url,init.body,init.signal); return o instanceof Response ? o : jsonResp(o); }
+    if ((init.method||'GET').toUpperCase()==='GET' && /^\/api\/batch\?(.*&)?check=1(&|$)/.test(url)) await pollBatches(false);
+    const out=await stateOperation(()=>handle((init.method||'GET').toUpperCase(),url,init.body,init.signal));
+    return out instanceof Response ? out : jsonResp(out);
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw e;
+    return jsonResp({detail:e?.message||(e==null?'保存処理が中断されました。':String(e))},e?.status||500);
+  }
+};
+
+// 画面から使う道具
+window.Kurabe = {
+  ready, refreshModels,
+  sync: () => Sync.run(),
+  syncStatus: () => ({...Sync.status, on: Sync.on(), repo: (Sync.cfg() || {}).repo || '', hasPass: !!(Sync.cfg() || {}).pass}),
+  async setSync(c) {
+    await ready();await Sync.idle();
+    if (!c) { await kvSet('sync', null); await kvSet('sync_shas', {}); await kvSet('sync_repo', null); Sync.status.state = 'off'; Sync.emit(); return; }
+    const cur = kvGet('sync', {}) || {};
+    const next = {token: c.token || cur.token || '', repo: (c.repo || '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, ''), pass: c.pass != null && c.pass !== '' ? c.pass : (cur.pass || '')};
+    if (next.repo !== cur.repo) {
+      await kvSet('sync_shas', {}); await kvSet('sync_repo', null);
+      // 同期に参加するときは、リポジトリ側の設定とキーを優先する（まだ何もない場合はこの端末の内容を送る）
+      const st = kvGet('stamps', {}); for (const f of [...SYNC_FIELDS, 'keys']) st[f] = 0; await kvSet('stamps', st);
+    }
+    await kvSet('sync', next);
+    return Sync.run();
+  },
+  exportAll:(...args)=>stateOperation(()=>exportAll(...args)),importAll:(...args)=>stateOperation(()=>importAll(...args)),
+};
+ready().then(() => { if (Sync.on()) Sync.run().catch(() => {}); });
+})();

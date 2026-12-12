@@ -1,0 +1,252 @@
+// AIモデル くらべ — ブラウザだけで動く「サーバー」部分
+// 以前はPythonのサーバーが担っていた処理（各社APIへの送信・バッチ・履歴・成績の集計）をブラウザの中で行う。
+// 画面（app.js）からの fetch('/api/...') をここで受けて、同じ形の応答を返す。
+// データは端末のブラウザ（IndexedDB）に保存し、設定すればGitHubの非公開リポジトリと同期する。
+(() => {
+'use strict';
+const realFetch = window.fetch.bind(window);
+const BASE = Object.assign({
+  openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com',
+  xai: 'https://api.x.ai', deepseek: 'https://api.deepseek.com', mistral: 'https://api.mistral.ai', github: 'https://api.github.com',
+}, (() => { try { const raw = JSON.parse(localStorage.getItem('kurabe_bases') || '{}'), out = {}; for (const [k, v] of Object.entries(raw && typeof raw === 'object' ? raw : {})) { try { if (typeof v === 'string' && ['127.0.0.1', 'localhost'].includes(new URL(v).hostname)) out[k] = v; } catch {} } return out; } catch { return {}; } })());
+const PROVIDERS = ['openai', 'anthropic', 'gemini', 'xai', 'deepseek', 'mistral'];
+const PNAME = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
+const HEARTBEAT = 10000;
+const now = () => Date.now() / 1000;
+const sleep = (ms, signal) => new Promise((res, rej) => {
+  if (signal && signal.aborted) return rej(abortErr());
+  const t = setTimeout(res, ms);
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(abortErr()); }, {once: true});
+});
+const abortErr = () => new DOMException('Aborted', 'AbortError');
+const newId = () => {let id=Date.now()*1000+Math.floor(Math.random()*1000);while(RUNS.has(id)||BATCHES.has(id))id++;if(!Number.isSafeInteger(id)||id<=0)throw Error('履歴IDを安全に発行できません');return id;};
+const clone = x => JSON.parse(JSON.stringify(x));
+const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+
+// ---------- 保存（IndexedDB） ----------
+const IDB = (() => {
+  let p;
+  const open = () => p || (p = new Promise((res, rej) => {
+    const r = indexedDB.open('ai-kurabe', 1);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      d.createObjectStore('kv');
+      d.createObjectStore('runs', {keyPath: 'id'});
+      d.createObjectStore('batches', {keyPath: 'id'});
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const tx = async (store, mode, fn) => {
+    const d = await open();
+    return new Promise((res, rej) => {
+      const t = d.transaction(store, mode), s = t.objectStore(store);
+      let out; const q = fn(s);
+      if (q) q.onsuccess = () => { out = q.result; };
+      t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  };
+  return {
+    get: (s, k) => tx(s, 'readonly', st => st.get(k)),
+    put: (s, v, k) => tx(s, 'readwrite', st => k === undefined ? st.put(v) : st.put(v, k)),
+    del: (s, k) => tx(s, 'readwrite', st => st.delete(k)),
+    all: s => tx(s, 'readonly', st => st.getAll()),
+    keys: s => tx(s, 'readonly', st => st.getAllKeys()),
+  };
+})();
+
+// メモリ上にも持っておく（集計を速くするため）
+const KV = {}, RUNS = new Map(), BATCHES = new Map();
+let readyP = null;
+function ready() {
+  return readyP || (readyP = (async () => {
+    const ks = await IDB.keys('kv');
+    for (const k of ks) KV[k] = await IDB.get('kv', k);
+    for (const r of await IDB.all('runs')) if (isObj(r)) RUNS.set(r.id, r);
+    for (const b of await IDB.all('batches')) if (isObj(b)) BATCHES.set(b.id, b);
+  })());
+}
+function kvGet(k, d) { return KV[k] === undefined ? d : clone(KV[k]); }
+async function kvSet(k,v){const next=clone(v);await IDB.put('kv',next,k);KV[k]=next;if(stateBus&&['keys','selected','options','judge','models_at'].includes(k))stateBus.postMessage(k);}
+
+function validateKeys(k){if(!isObj(k)||Object.entries(k).some(([p,v])=>!PROVIDERS.includes(p)||typeof v!=='string'))throw Error('APIキーの形式が不正です');}
+function validateSetting(f,v){
+ if(f==='selected'&&(!Array.isArray(v)||v.some(k=>typeof k!=='string'||!PROVIDERS.includes(k.split(':')[0]))))throw Error('モデル選択の形式が不正です');
+ if(f==='options'&&(!isObj(v)||Object.keys(v).some(k=>!['common',...PROVIDERS].includes(k)||!isObj(v[k])||Object.values(v[k]).some(x=>x!=null&&!['string','number','boolean'].includes(typeof x)))))throw Error('詳細設定の形式が不正です');
+ if(f==='judge'&&(!isObj(v)||(v.judges!==undefined&&(!Array.isArray(v.judges)||v.judges.some(k=>typeof k!=='string'||!PROVIDERS.includes(k.split(':')[0]))))))throw Error('審査員設定の形式が不正です');
+}
+function validateRecord(r,batch=false){
+ if(!isObj(r)||!Number.isSafeInteger(r.id)||r.id<=0)throw Error('履歴IDが不正です');if(r.deleted)return;
+ if(batch){if(!PROVIDERS.includes(r.provider)||!Array.isArray(r.items))throw Error('バッチ履歴が不正です');}
+ else if(typeof r.prompt!=='string'||!Array.isArray(r.results))throw Error('質問履歴が不正です');
+ const visit=(x,d=0)=>{if(!x||typeof x!=='object')return;if(d>40)throw Error('保存データの階層が深すぎます');for(const[k,v]of Object.entries(x)){
+ if(['__proto__','prototype','constructor'].includes(k))throw Error('許可されない項目です');
+ if(k==='provider'&&!PROVIDERS.includes(v))throw Error('未対応の会社名です');
+ if(['model','text','prompt','thoughts'].includes(k)&&v!=null&&typeof v!=='string')throw Error('文字列の形式が不正です');
+ if(['at','_t','seconds','elapsed','rep','searches','in','out','disc'].includes(k)&&v!=null&&(typeof v!=='number'||!Number.isFinite(v)||v<0))throw Error('数値の形式が不正です');
+ if(['follow','notes','sources','items','judges'].includes(k)&&!Array.isArray(v))throw Error('一覧の形式が不正です');visit(v,d+1);
+ }};visit(r);
+}
+async function reloadDiskCache(){
+ const ks=await IDB.keys('kv'),entries=await Promise.all(ks.map(async k=>[k,await IDB.get('kv',k)]));
+ const runs=await IDB.all('runs'),jobs=await IDB.all('batches');for(const k of Object.keys(KV))delete KV[k];for(const[k,v]of entries)KV[k]=v;
+ RUNS.clear();for(const r of runs)if(isObj(r))RUNS.set(r.id,r);BATCHES.clear();for(const job of jobs)if(isObj(job))BATCHES.set(job.id,job);
+}
+let stateQueue=Promise.resolve();
+function stateOperation(fn){const task=async()=>{await ready();await reloadDiskCache();return fn();};if(navigator.locks)return navigator.locks.request('ai-kurabe-state-v1',task);const next=stateQueue.then(task,task);stateQueue=next.catch(()=>{});return next;}
+
+// 同期の対象になる設定は、変更した時刻も残す
+const SYNC_FIELDS = ['selected', 'options', 'judge'];
+async function kvSetSynced(k, v) {
+ validateSetting(k,v);
+  if (JSON.stringify(KV[k]) === JSON.stringify(v)) return;   // 変わっていなければ時刻も更新しない
+  await kvSet(k, v);
+  const st = kvGet('stamps', {}); st[k] = Date.now(); await kvSet('stamps', st);
+  Sync.soon();
+}
+async function putRun(r, local = true) {
+ validateRecord(r);
+  if (local) r._t = Date.now();
+  const next=clone(r);await IDB.put('runs',next);RUNS.set(next.id,next);
+  if (local) Sync.soon();
+}
+async function putBatch(b, local = true) {
+ validateRecord(b,true);
+  if (local) b._t = Date.now();
+  const next=clone(b);await IDB.put('batches',next);BATCHES.set(next.id,next);
+  if (local) Sync.soon();
+}
+const liveRuns = () => [...RUNS.values()].filter(r => !r.deleted);
+// 壊れた記録（回答の一覧に空の値が混ざる等）が1件あっても、一覧や集計の全体を止めない
+const okRows = r => Array.isArray(r && r.results) ? r.results.filter(isObj) : [];
+const okJudge = J => isObj(J) && Array.isArray(J.answers) && J.answers.every(isObj) && Array.isArray(J.judges) && J.judges.every(j => isObj(j) && (j.scores == null || isObj(j.scores))) ? J : null;
+const liveBatches=()=>[...BATCHES.values()].filter(b=>!b.deleted).map(clone);
+const stateBus=typeof BroadcastChannel==='function'?new BroadcastChannel('ai-kurabe-state'):null;
+if(stateBus)stateBus.onmessage=()=>window.dispatchEvent(new CustomEvent('kurabe-storage'));
+const keys=()=>kvGet('keys',{});
+const mask = k => k ? '…' + k.slice(-4) : '';
+
+// ---------- 小さな道具 ----------
+function num(v, int) {
+  if (v == null || v === '') return null;
+  if (int && typeof v === 'string' && !/^\s*[-+]?\d+\s*$/.test(v)) return null;
+  const n = Number(v);
+  if (!isFinite(n)) return null;
+  return int ? Math.trunc(n) : n;
+}
+const domains = v => String(v || '').replace(/、/g, ',').split(',').map(d => d.trim().replace(/^https?:\/\//, '').replace(/^\/+|\/+$/g, '')).filter(Boolean);
+function userLoc(o) {
+  const loc = {type: 'approximate'};
+  for (const k of ['country', 'city', 'region', 'timezone']) if (o['loc_' + k]) loc[k] = String(o['loc_' + k]).trim();
+  if ((loc.country || '').toUpperCase() === 'JP' && !('timezone' in loc)) loc.timezone = 'Asia/Tokyo';
+  return Object.keys(loc).length > 1 ? loc : null;
+}
+function walk(body, path) {
+  const ks = path.split('.'); let cur = body;
+  for (const k of ks.slice(0, -1)) { cur = cur == null ? null : cur[k]; if (cur == null) return [null, null]; }
+  return [cur, ks[ks.length - 1]];
+}
+function hasPath(body, path) { try { const [c, k] = walk(body, path); return isObj(c) && k in c; } catch { return false; } }
+function delPath(body, path) {
+  const [c, k] = walk(body, path); if (c) delete c[k];
+  const parent = path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : null;
+  if (parent && hasPath(body, parent)) { const [pc, pk] = walk(body, parent); if (isObj(pc[pk]) && !Object.keys(pc[pk]).length) delete pc[pk]; }
+}
+const LADDERS = {
+  'reasoning.effort': [['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'medium'],
+  'output_config.effort': [['low', 'medium', 'high', 'xhigh', 'max'], 'high'],
+  'generationConfig.thinkingConfig.thinkingLevel': [['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'], 'HIGH'],
+  'completion_args.reasoning_effort': [['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'medium'],
+};
+const reEsc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function stepLadder(path, cur, msg) {
+  const [lad, mid] = LADDERS[path];
+  const m = (msg || '').toLowerCase();
+  if (!lad.includes(cur) || !new RegExp('\\b' + reEsc(String(cur).toLowerCase()) + '\\b').test(m)) return null;
+  const i = lad.indexOf(cur), j = lad.indexOf(mid);
+  const listed = lad.filter(v => v !== cur && new RegExp('[\'"`]' + reEsc(v.toLowerCase()) + '[\'"`]').test(m));
+  if (listed.length) {
+    return listed.sort((a, b) => (Math.abs(lad.indexOf(a) - i) - Math.abs(lad.indexOf(b) - i)) || (Math.abs(lad.indexOf(a) - j) - Math.abs(lad.indexOf(b) - j)))[0];
+  }
+  if (i === j) return null;
+  return lad[i + (i < j ? 1 : -1)];
+}
+function stripUnsupported(body, msg, table) {
+  const m = (msg || '').toLowerCase();
+  for (const [path, words, label] of table) {
+    if (hasPath(body, path) && words.some(w => m.includes(w))) {
+      if (path in LADDERS) {
+        const [c, k] = walk(body, path);
+        const nxt = stepLadder(path, c[k], msg);
+        if (nxt) { const old = c[k]; c[k] = nxt; return `「${label}」の ${old} はこのモデルでは使えないため、${nxt} で実行しました`; }
+      }
+      delPath(body, path);
+      return label;
+    }
+  }
+  return null;
+}
+const skipNote = label => label.startsWith('「') && label.includes('で実行しました') ? label : `「${label}」はこのモデルでは使えないため、外して実行しました`;
+function toolUnsupported(msg) {
+  const m = (msg || '').toLowerCase();
+  return ['tool', 'web_search', 'google_search', 'search', 'connector'].some(w => m.includes(w)) &&
+    ['not supported', 'unsupported', 'not available', 'does not support', 'invalid', 'unknown', 'not enabled'].some(w => m.includes(w));
+}
+const asMsgs = p => Array.isArray(p) ? p.map(m => ({role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '')})) : [{role: 'user', content: p}];
+function flatText(p) {
+  if (!Array.isArray(p)) return p;
+  if (p.length === 1) return String(p[0].content || '');
+  const lines = ['これまでの会話:'];
+  for (const m of p.slice(0, -1)) lines.push((m.role === 'assistant' ? '【あなたの回答】' : '【質問】') + '\n' + String(m.content || ''));
+  lines.push('【今回の質問】\n' + String(p[p.length - 1].content || ''));
+  return lines.join('\n\n');
+}
+function addSource(seen, out, url, title) { if (url && !seen.has(url)) { seen.add(url); out.push({url, title: title || url}); } }
+
+// 応答本文を一度だけ読む（エラー文の解析用）
+async function readJson(r) {
+  if (r._json !== undefined) return r._json;
+  let t = ''; try { t = await r.text(); } catch {}
+  try { r._json = JSON.parse(t); } catch { r._json = null; }
+  r._text = t;
+  return r._json;
+}
+async function errMessage(r) {
+  const j = await readJson(r);
+  try {
+    const e = isObj(j) ? j.error : null;
+    if (isObj(e)) return e.message || e.type || `HTTP ${r.status}`;
+    if (Array.isArray(j) && j.length && isObj(j[0])) return ((j[0].error || {}).message) || `HTTP ${r.status}`;
+    if (typeof e === 'string' && e) return e;
+    if (isObj(j)) {
+      if (typeof j.message === 'string' && j.message) return j.message;
+      const d = j.detail;
+      if (typeof d === 'string' && d) return d;
+      if (Array.isArray(d) && d.length) return d.map(x => isObj(x) ? x.msg : String(x)).join('; ').slice(0, 500);
+    }
+  } catch {}
+  return `HTTP ${r.status}`;
+}
+async function errParam(r) {
+  const j = await readJson(r);
+  const e = isObj(j) ? j.error : null;
+  return isObj(e) ? ' ' + String(e.param || '') : '';
+}
+async function* sse(r,usageNow){
+ if(!r.body)throw Error('応答本文がありません');const rd=r.body.getReader(),dec=new TextDecoder();let buf='',finished=false,bad=false;
+ const parse=line=>{if(!line.startsWith('data:'))return null;const data=line.slice(5).trim();if(!data)return null;if(data==='[DONE]'){finished=true;return null;}const ev=JSON.parse(data);
+ if(['response.incomplete','response.failed'].includes(ev.type)||(ev.choices||[]).some(x=>['length','content_filter'].includes(x.finish_reason))||(ev.candidates||[]).some(x=>x.finishReason&&!['STOP','TOO_MANY_TOOL_CALLS','MALFORMED_FUNCTION_CALL','UNEXPECTED_TOOL_CALL'].includes(x.finishReason))||(ev.type==='message_delta'&&ev.delta&&ev.delta.stop_reason==='max_tokens')){bad=true;finished=true;return ev;}
+ if(['message_stop','error','response.completed','conversation.response.done','conversation.response.error'].includes(ev.type)||(ev.candidates||[]).some(x=>x.finishReason)||(ev.choices||[]).some(x=>x.finish_reason))finished=true;return ev;};
+ try{for(;;){const{value,done}=await rd.read();if(done){buf+=dec.decode();break;}buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){const ev=parse(buf.slice(0,i).replace(/\r$/,''));buf=buf.slice(i+1);if(ev)yield ev;}}if(buf.trim()){const ev=parse(buf.trim());if(ev)yield ev;}if(bad)throw Object.assign(Error('生成が正常終了しませんでした。途中の回答です。'),{partial:true});if(!finished)throw Error('完了通知の前に通信が終了しました。途中の回答です。');}catch(e){if(usageNow&&e&&typeof e==='object'&&e.name!=='AbortError'){try{const u=usageNow();if(u)e.usage=u;}catch{}}throw e;}finally{try{rd.releaseLock();}catch{}}
+}
+
+// 通信の窓口（バッチではリクエストを組み立てるだけにするため、差し替えられるようにしておく）
+const CAPTURED = Symbol('captured');
+function httpClient(signal) {
+  const send = (method, url, {headers = {}, json, form} = {}) => realFetch(url, {
+    method, signal, cache: 'no-store',
+    headers: json !== undefined ? {...headers, 'Content-Type': 'application/json'} : headers,
+    body: json !== undefined ? JSON.stringify(json) : form,
+  });
+  return {stream: (url, o) => send('POST', url, o), post: (url, o) => send('POST', url, o), get: (url, o) => send('GET', url, o)};
+}

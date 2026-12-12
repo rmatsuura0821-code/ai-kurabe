@@ -1,0 +1,299 @@
+      return;
+    }
+  } catch (e) {
+    if (useBg && st.rid && !st.finished) openaiCancel(key, st.rid);
+    throw e;
+  }
+  // 古いモデル向け: Chat Completions（Web検索なし）
+  const cbody = {model, messages: (o.system ? [{role: 'system', content: o.system}] : []).concat(asMsgs(prompt)), stream: true, stream_options: {include_usage: true}};
+  if (num(o.temperature) != null) cbody.temperature = num(o.temperature);
+  if (num(o.maxOut, true)) cbody.max_completion_tokens = num(o.maxOut, true);
+  const r = await c.stream(cpath, {headers, json: cbody});
+  if (r.status >= 400) { yield {error: firstErr || await errMessage(r)}; return; }
+  if (search) yield {note: NO_SEARCH_NOTE};
+  for await (const ev of sse(r)) {
+    for (const ch of ev.choices || []) {
+      const d = (ch.delta || {}).content, rc = (ch.delta || {}).reasoning_content;
+      if (rc) yield {th: rc};
+      if (d) yield {t: d};
+    }
+    if (ev.usage) yield {usage: {in: ev.usage.prompt_tokens, out: ev.usage.completion_tokens}};
+  }
+}
+
+function maxFromError(msg) {
+  const m = /max_tokens:\s*\d+\s*>\s*(\d+)/.exec(msg || '') || /maximum[^\d]{0,40}(\d{4,})/.exec(msg || '');
+  return m ? parseInt(m[1], 10) : null;
+}
+async function* streamAnthropic(c, key, model, prompt, search = true, o = {}, deep = false) {
+  o = o || {};
+  const headers = ANTH_H(key);
+  const base = {};
+  if (o.system) base.system = o.system;
+  if (num(o.temperature) != null) base.temperature = num(o.temperature);
+  if (num(o.top_p) != null) base.top_p = num(o.top_p);
+  if (num(o.top_k, true) != null) base.top_k = num(o.top_k, true);
+  const th = o.thinking;
+  if (th === 'adaptive') base.thinking = {type: 'adaptive'};
+  else if (th === 'enabled') base.thinking = {type: 'enabled', budget_tokens: Math.max(1024, num(o.budget, true) || 10000)};
+  else if (th === 'disabled') base.thinking = {type: 'disabled'};
+  if (o.display && (th === 'adaptive' || th === 'enabled')) base.thinking.display = o.display;
+  if (o.effort) base.output_config = {effort: o.effort};
+  if (o.tier) base.service_tier = o.tier;
+  if (search) {
+    const tool = {type: 'web_search_20250305', name: 'web_search'};
+    if (num(o.maxUses, true)) tool.max_uses = num(o.maxUses, true);
+    if (userLoc(o)) tool.user_location = userLoc(o);
+    if (domains(o.domains).length) tool.allowed_domains = domains(o.domains);
+    else if (domains(o.blocked).length) tool.blocked_domains = domains(o.blocked);
+    base.tools = [tool];
+    if (deep) base.tools.push({type: 'web_fetch_20250910', name: 'web_fetch', citations: {enabled: true}});
+  }
+  let userMax = num(o.maxOut, true);
+  const orig = asMsgs(prompt);
+  let messages = orig;
+  const usage = {in: 0, out: 0};
+  let searches = 0; const seen = new Set(), sources = [];
+  let gotText = false, thought = false;
+  for (let turn = 0; turn < 30; turn++) {
+    const limit = userMax || CLAUDE_MAX[model] || CLAUDE_TRY;
+    const body = {model, max_tokens: limit, stream: true, messages, ...base};
+    const blocks = {}, partial = {}; let stop = null;
+    const r = await c.stream(`${BASE.anthropic}/v1/messages`, {headers, json: body});
+    if (r.status >= 400) {
+      const msg = await errMessage(r);
+      const mx = maxFromError(msg);
+      if (msg.includes('max_tokens') && !msg.includes('budget')) {
+        if (mx && mx < limit) {
+          if (userMax) { userMax = mx; yield {note: `最大出力トークンをこのモデルの上限（${mx}）に合わせました`}; }
+          else CLAUDE_MAX[model] = mx;
+          continue;
+        }
+        if (limit > 8192) {
+          const nxt = ({128000: 64000, 64000: 32000})[limit] || 8192;
+          if (userMax) userMax = nxt; else CLAUDE_MAX[model] = nxt;
+          continue;
+        }
+      }
+      const label = stripUnsupported(base, msg + await errParam(r), CLAUDE_OPTS);
+      if (label) { yield {note: skipNote(label)}; continue; }
+      const tools = base.tools || [];
+      if (tools.length > 1 && (msg.toLowerCase().includes('web_fetch') || msg.toLowerCase().includes('fetch'))) {
+        base.tools = tools.filter(x => x.name !== 'web_fetch');
+        yield {note: 'ページ本文の読み取り（web fetch）はこのモデルでは使えないため、検索だけで調査しました'};
+        continue;
+      }
+      if (base.tools && toolUnsupported(msg)) { delete base.tools; yield {note: NO_SEARCH_NOTE}; continue; }
+      yield {error: msg};
+      return;
+    }
+    for await (const ev of sse(r, () => usage)) {
+      const t = ev.type;
+      if (t === 'message_start') usage.in += (((ev.message || {}).usage || {}).input_tokens) || 0;
+      else if (t === 'content_block_start') {
+        const i = ev.index, cb = {...(ev.content_block || {})};
+        blocks[i] = cb;
+        const bt = cb.type;
+        if (bt === 'thinking' || bt === 'redacted_thinking') {
+          if (!thought) { thought = true; yield {phase: 'thinking'}; }
+          else if (bt === 'thinking') yield {th: '\n\n'};
+        } else if (bt === 'server_tool_use') {
+          yield {phase: 'searching'};
+          if (cb.name !== 'web_fetch') { searches += 1; yield {searches}; }
+        } else if (bt === 'web_fetch_tool_result') {
+          const fc = cb.content || {};
+          addSource(seen, sources, fc.url, ((fc.content || {}).title));
+        }
+      } else if (t === 'content_block_delta') {
+        const i = ev.index, d = ev.delta || {};
+        const cb = blocks[i] || (blocks[i] = {type: 'text', text: ''});
+        const dt = d.type;
+        if (dt === 'text_delta') { gotText = true; cb.text = (cb.text || '') + (d.text || ''); yield {t: d.text || ''}; }
+        else if (dt === 'thinking_delta') { cb.thinking = (cb.thinking || '') + (d.thinking || ''); if (d.thinking) yield {th: d.thinking}; }
+        else if (dt === 'signature_delta') cb.signature = d.signature || '';
+        else if (dt === 'input_json_delta') partial[i] = (partial[i] || '') + (d.partial_json || '');
+        else if (dt === 'citations_delta') {
+          const cit = d.citation || {};
+          (cb.citations || (cb.citations = [])).push(cit);
+          addSource(seen, sources, cit.url, cit.title);
+        }
+      } else if (t === 'content_block_stop') {
+        const i = ev.index;
+        if (i in partial) { try { blocks[i].input = JSON.parse(partial[i] || '{}'); } catch {} }
+      } else if (t === 'message_delta') {
+        usage.out += ((ev.usage || {}).output_tokens) || 0;
+        stop = (ev.delta || {}).stop_reason || stop;
+        if (stop === 'max_tokens') yield {note: LIMIT_NOTE + (gotText ? '' : THINK_NOTE)};
+      } else if (t === 'error') yield {error: (ev.error || {}).message || 'エラー'};
+    }
+    if (stop === 'pause_turn') {
+      const content = Object.keys(blocks).map(Number).sort((a, b) => a - b).map(k => blocks[k]);
+      messages = [...orig, {role: 'assistant', content}];
+      continue;
+    }
+    break;
+  }
+  if (sources.length) yield {sources};
+  yield {usage};
+}
+
+const GEMINI_CONTINUE = '検索の上限に達しました。これ以上は検索せず、ここまでに集めた情報だけを使って、途中から続きを最後まで書き上げてください。前の文章は繰り返さないでください。';
+const GEMINI_TOOL_HINT = '【ツールの使い方】Web検索は組み込みの検索ツールとして呼び出してください。「google:search{...}」のような検索の呼び出しを文章として書かないでください。検索が終わったら、日本語の本文で最後まで回答してください。';
+const BAD_CALL_RE = /^\s*(google[:_.]?search|call:|default_api|print\(default_api|tool_code)[\s\S]*?(\}|\))\s*/i;
+const GEMINI_FEWER = n => `【検索回数】Web検索は合計${n}回程度までにまとめ、1回の検索に複数の観点を含めてください。上限に近づいたら検索をやめ、集めた情報で必ず最後まで回答を書き上げてください。`;
+
+async function* streamGemini(c, key, model, prompt, search = true, o = {}) {
+  o = o || {};
+  const url = `${BASE.gemini}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+  const body = {contents: asMsgs(prompt).map(m => ({role: m.role === 'assistant' ? 'model' : 'user', parts: [{text: m.content}]}))};
+  if (o.system) body.systemInstruction = {parts: [{text: o.system}]};
+  const gc = {};
+  if (num(o.maxOut, true)) gc.maxOutputTokens = num(o.maxOut, true);
+  if (num(o.temperature) != null) gc.temperature = num(o.temperature);
+  if (num(o.top_p) != null) gc.topP = num(o.top_p);
+  if (num(o.top_k, true) != null) gc.topK = num(o.top_k, true);
+  if (num(o.seed, true) != null) gc.seed = num(o.seed, true);
+  const tc = {};
+  const oldGen = model.startsWith('gemini-2') || model.startsWith('gemini-1');
+  if (o.level && !(oldGen && num(o.budget, true) != null)) { if (!oldGen) tc.thinkingLevel = o.level; }
+  if (num(o.budget, true) != null && (oldGen || !o.level)) tc.thinkingBudget = num(o.budget, true);
+  if (o.include) tc.includeThoughts = true;
+  if (Object.keys(tc).length) gc.thinkingConfig = tc;
+  if (Object.keys(gc).length) body.generationConfig = gc;
+  const tools = [];
+  if (search) tools.push({google_search: {}});
+  if (o.urlContext) tools.push({url_context: {}});
+  if (o.codeExec) tools.push({code_execution: {}});
+  if (tools.length) body.tools = tools;
+  if (o.tier) body.service_tier = o.tier;
+  let usage = null, gotText = false, thought = false;
+  let queries = new Set(), seen = new Set(), sources = [];
+  let retries = 0, badCalls = 0, sent = '';
+  for (let attempt = 0; attempt < 12; attempt++) {
+    let tooMany = false, malformed = false, attText = '';
+    const sentBefore = sent;
+    let attUsage = null;
+    const r = await c.stream(url, {headers: {'x-goog-api-key': key}, json: body});
+    if (r.status >= 400) {
+      const msg = await errMessage(r);
+      const label = stripUnsupported(body, msg + await errParam(r), GEMINI_OPTS);
+      if (label) {
+        if (isObj(body.generationConfig) && !Object.keys(body.generationConfig).length) delete body.generationConfig;
+        yield {note: skipNote(label)}; continue;
+      }
+      if (body.tools && toolUnsupported(msg)) {
+        delete body.tools;
+        yield {note: search ? NO_SEARCH_NOTE : 'ツール（URL読み取り・コード実行）はこのモデルでは使えないため、外して実行しました'};
+        continue;
+      }
+      yield {error: msg};
+      return;
+    }
+    for await (const ev of sse(r, () => { const u = attUsage ? {in: ((usage || {}).in || 0) + attUsage.in, out: ((usage || {}).out || 0) + attUsage.out} : usage; return u && body.service_tier === 'flex' ? {...u, disc: 0.5} : u; })) {
+      for (const cand of ev.candidates || []) {
+        for (const part of ((cand.content || {}).parts) || []) {
+          if (part.thought) {
+            if (!thought) { thought = true; yield {phase: 'thinking'}; }
+            if (part.text) yield {th: part.text};
+          } else if (part.executableCode) {
+            const ec = part.executableCode;
+            yield {t: `\n\n\`\`\`${(ec.language || 'python').toLowerCase()}\n${ec.code || ''}\n\`\`\`\n`};
+          } else if (part.codeExecutionResult) {
+            yield {t: `\n\`\`\`text\n${part.codeExecutionResult.output || ''}\n\`\`\`\n\n`};
+          } else if (part.text) {
+            gotText = true; attText += part.text; sent += part.text;
+            yield {t: part.text};
+          }
+        }
+        const gm = cand.groundingMetadata || {};
+        const newQ = (gm.webSearchQueries || []).filter(q => q && !queries.has(q));
+        if (newQ.length) { newQ.forEach(q => queries.add(q)); yield {searches: queries.size}; }
+        for (const ch of gm.groundingChunks || []) { const w = ch.web || {}; addSource(seen, sources, w.uri, w.title); }
+        const fr = cand.finishReason;
+        if (fr === 'TOO_MANY_TOOL_CALLS') tooMany = true;
+        else if (fr === 'MALFORMED_FUNCTION_CALL' || fr === 'UNEXPECTED_TOOL_CALL') malformed = true;
+        else if (fr === 'MAX_TOKENS') yield {note: LIMIT_NOTE + (gotText ? '' : THINK_NOTE)};
+        else if (fr && fr !== 'STOP') yield {note: `終了理由: ${fr}`};
+      }
+      if (ev.usageMetadata) {
+        const um = ev.usageMetadata;
+        attUsage = {in: um.promptTokenCount || 0, out: (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0)};
+      }
+    }
+    if (attUsage) usage = {in: ((usage || {}).in || 0) + attUsage.in, out: ((usage || {}).out || 0) + attUsage.out};
+    if (!malformed && BAD_CALL_RE.test(attText.trim()) && attText.trim().length < 600) malformed = true;
+    if (malformed) {
+      const real = attText.replace(BAD_CALL_RE, '').trim();
+      if (real.length >= 300) {
+        sent = sentBefore + real;
+        yield {replace: sent};
+        body.contents.push({role: 'model', parts: [{text: real}]}, {role: 'user', parts: [{text: GEMINI_CONTINUE}]});
+        delete body.tools;
+        yield {note: 'Geminiの検索呼び出しが途中で失敗したため、ここまでの情報で続きを書かせました'};
+        continue;
+      }
+      sent = sentBefore;
+      yield {replace: sent};
+      badCalls += 1;
+      if (badCalls === 1) {
+        const tcc = (body.generationConfig || {}).thinkingConfig || {};
+        if (tcc.thinkingLevel === 'MINIMAL' || tcc.thinkingLevel === 'LOW') {
+          tcc.thinkingLevel = 'MEDIUM';
+          yield {note: 'Geminiの検索呼び出しが失敗したため、思考レベルを MEDIUM に上げて再実行しました'};
+        } else yield {note: 'Geminiの検索呼び出しが失敗したため、再実行しました'};
+        const sp = (body.systemInstruction || {}).parts || [];
+        body.systemInstruction = {parts: sp.concat([{text: GEMINI_TOOL_HINT}])};
+        queries = new Set(); seen = new Set(); sources = [];
+        yield {phase: 'searching'};
+        continue;
+      }
+      if (badCalls === 2 && body.tools) {
+        delete body.tools;
+        yield {note: '検索の呼び出しが繰り返し失敗したため、検索なしで回答させました'};
+        continue;
+      }
+      yield {note: '終了理由: MALFORMED_FUNCTION_CALL（検索の呼び出しの失敗）'};
+      break;
+    }
+    if (tooMany && retries < 3) {
+      retries += 1;
+      if (attText.trim()) {
+        body.contents.push({role: 'model', parts: [{text: attText}]}, {role: 'user', parts: [{text: GEMINI_CONTINUE}]});
+        delete body.tools;
+        yield {note: 'Geminiが検索の連続回数の上限に達したため、ここまでの情報で続きを書かせました'};
+      } else if (retries < 3) {
+        const limit = retries === 1 ? 20 : 8;
+        const sp = (body.systemInstruction || {}).parts || [];
+        body.systemInstruction = {parts: sp.filter(p => p.text && !p.text.startsWith('【検索回数】')).concat([{text: GEMINI_FEWER(limit)}])};
+        queries = new Set(); seen = new Set(); sources = [];
+        yield {note: `Geminiが検索の連続回数の上限に達して回答を書けなかったため、検索を${limit}回程度に抑えるよう指示して再実行しました`};
+        yield {phase: 'searching'};
+      } else {
+        delete body.tools;
+        yield {note: '検索の上限に繰り返し達したため、検索なしで回答させました'};
+      }
+      continue;
+    }
+    if (tooMany) yield {note: '終了理由: TOO_MANY_TOOL_CALLS（検索の連続回数の上限）'};
+    break;
+  }
+  if (sources.length) yield {sources};
+  if (usage) {
+    if (body.service_tier === 'flex') usage = {...usage, disc: 0.5};
+    yield {usage};
+  }
+}
+
+// ---------- ディープリサーチ ----------
+const DEEP_SYSTEM = 'これはディープリサーチ（徹底調査）です。答える前に調査の計画を立て、観点を変えながらWeb検索を何度も繰り返して情報を集め、' +
+  '必要なら元のページを開いて中身を確かめてください。複数の信頼できる情報源で事実を照合し、食い違いや不確かな点は明記してください。' +
+  '最後に、見出しや表を使った詳しいレポートにまとめ、重要な主張には出典（URL）を示してください。';
+const GEMINI_AGENTS = ['deep-research-preview-04-2026', 'deep-research-max-preview-04-2026'];
+const CLAUDE_DEEP_NOTE = 'ClaudeのAPIにはディープリサーチ機能がないため、最大の努力レベル＋思考＋検索回数無制限＋ページ本文の読み取りで代用しました';
+function deepOptions(p, o) {
+  o = {...(o || {})};
+  o.system = DEEP_SYSTEM + (o.system ? '\n\n' + o.system : '');
+  delete o.maxTools; delete o.maxUses;
+  if (p === 'openai') {
+    if (o.effort !== 'max') o.effort = 'xhigh';
+    if (!('summary' in o)) o.summary = 'auto';
