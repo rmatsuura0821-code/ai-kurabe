@@ -911,6 +911,18 @@ document.addEventListener('click', e => {
   b.addEventListener('click', () => kdCopyDiag(b, null));
   st.after(b);
 })();
+const BILL_ERR = /credit|クレジット|billing|insufficient|quota|subscription|サブスクリプション|支払|残高|payment|balance/i;
+const BILL_KEY = 'kd_billing_err';
+function billingLoad() { try { return JSON.parse(localStorage.getItem(BILL_KEY) || 'null') || {}; } catch (e) { return {}; } }
+function billingNote(p, err) {
+  const m = billingLoad();
+  if (err && BILL_ERR.test(err)) m[p] = Date.now(); else delete m[p];
+  try { localStorage.setItem(BILL_KEY, JSON.stringify(m)); } catch (e) {}
+}
+function billingRisk(provs) {
+  const m = billingLoad(), now = Date.now();
+  return [...provs].filter(p => m[p] && now - m[p] < 86400000).map(p => LABEL[p] || p);
+}
 const OUT_LIMIT = /出力.{0,6}上限|上限.{0,10}トークン|max[_ ]?tokens|max_output|output (?:token )?limit|incomplete/i;
 function lowerEffort(p, o) {
   const r = {...o};
@@ -1039,6 +1051,7 @@ async function runOne(u, signal) {
   }
   if (u.bgId && !u.bgDone && !signal.aborted && u.error && BG_CUT.test(u.error)) await resumeBgUnit(u, signal);   // 画面は開いたまま通信だけ切れたとき（iPhoneで画面が消えたときなど）
   delete u._tp;
+  if (!signal.aborted) billingNote(item.provider, u.error);
   paintResult(u);
 }
 async function runPool(units, signal, onDone) {
@@ -1199,6 +1212,8 @@ async function runAllImpl() {
   if (!items.length) { $('#setup').hidden = false; $('#history').hidden = true; $('#status').textContent = '設定でモデルを選んでください'; return; }
   const missing = [...new Set(items.filter(x => !state.keys[x.provider]).map(x => LABEL[x.provider]))];
   if (missing.length) { $('#setup').hidden = false; $('#status').textContent = `${missing.join('・')}のキーが未登録です`; return; }
+  const risky = billingRisk(new Set(items.map(x => x.provider)));
+  if (risky.length && !await askConfirm(risky.join('・') + 'は、前回の実行で料金やクレジットに関するエラーが出ました。今回も失敗するかもしれません。このまま実行しますか？')) return;
   // 同じモデルを複数回（ブレを見る）。ディープリサーチは1回だけ
   const repeat = deep ? 1 : Math.max(1, Math.min(5, +$('#repeatSel').value || 1));
   if (repeat > 1) items = items.flatMap(x => Array.from({length: repeat}, (_, i) => ({...x, rep: i + 1})));
