@@ -1,0 +1,81 @@
+name: Fix Claude pause_turn continuation
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/fix-claude-pause.yml
+permissions:
+  contents: write
+  actions: write
+jobs:
+  fix:
+    if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keep the original backend.js for the negative check
+        run: cp backend.js /tmp/backend.orig.js
+      - name: Apply the guarded patch
+        shell: python
+        run: |
+          import pathlib, re
+          b = pathlib.Path('backend.js')
+          t = b.read_text(encoding='utf-8')
+          if 'acc = acc.concat(content)' in t:
+              raise SystemExit(0)
+          s = t.index('async function* streamAnthropic(')
+          e = t.index('const GEMINI_CONTINUE', s)
+          seg = t[s:e]
+          edits = [
+              ('  let messages = orig;\n', '  let messages = orig, acc = [];\n'),
+              ("      messages = [...orig, {role: 'assistant', content}];", "      acc = acc.concat(content);\n      messages = [...orig, {role: 'assistant', content: acc}];"),
+          ]
+          for old, new in edits:
+              assert seg.count(old) == 1, 'anchor ' + old[:30]
+              seg = seg.replace(old, new)
+          b.write_text(t[:s] + seg + t[e:], encoding='utf-8')
+          h = pathlib.Path('index.html')
+          html = h.read_text(encoding='utf-8')
+          assert len(re.findall(r'\./backend\.js\?v=[\w.-]+', html)) == 1, 'backend version tag'
+          h.write_text(re.sub(r'\./backend\.js\?v=[\w.-]+', './backend.js?v=20261212-pause', html), encoding='utf-8')
+      - name: New test on the patched backend
+        id: newt
+        continue-on-error: true
+        run: |
+          node --check backend.js
+          node dev/claude-pause-regression.cjs > dev/claude-pause-results.json 2> /tmp/new.err
+      - name: Existing stream tests on the patched backend
+        id: oldt
+        continue-on-error: true
+        run: node dev/stream-recovery-regression.cjs > /tmp/old.json 2> /tmp/old.err
+      - name: New test must fail on the original backend
+        id: negt
+        continue-on-error: true
+        run: |
+          if node dev/claude-pause-regression.cjs /tmp/backend.orig.js > /tmp/neg.json 2> /tmp/neg.err; then echo 'test passed on the original code'; exit 1; fi
+      - name: Commit the fix only when all three checks pass
+        shell: bash
+        run: |
+          set -euo pipefail
+          { echo "new=${{ steps.newt.outcome }} old=${{ steps.oldt.outcome }} negative=${{ steps.negt.outcome }}"; echo '--- new.err'; head -c 2000 /tmp/new.err || true; echo '--- old.err'; head -c 2000 /tmp/old.err || true; echo '--- neg.json'; head -c 1500 /tmp/neg.json || true; } > dev/claude-pause-diag.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ "${{ steps.newt.outcome }}" = success ] && [ "${{ steps.oldt.outcome }}" = success ] && [ "${{ steps.negt.outcome }}" = success ]; then
+            git add backend.js index.html dev/claude-pause-regression.cjs dev/claude-pause-results.json dev/claude-pause-diag.txt
+            git commit -m 'Keep earlier search blocks when continuing a paused Claude turn'
+            git pull --rebase origin main
+            git push origin HEAD:main
+            for wf in browser-safety-smoke.yml data-safety-smoke.yml stream-recovery-regression.yml; do
+              gh workflow run "$wf" --ref main
+            done
+          else
+            git checkout -- backend.js index.html
+            git add dev/claude-pause-regression.cjs dev/claude-pause-diag.txt
+            git commit -m 'Record the failed Claude pause_turn fix check'
+            git pull --rebase origin main
+            git push origin HEAD:main
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
