@@ -292,19 +292,19 @@
     "Public Pages probe does not deploy or change the live site"
   ],
   "public_probe": {
-    "status": "not_current_or_unavailable",
+    "status": "matches_checkout",
     "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
     "files": [
       {
         "path": "index.html",
-        "matches_checkout": false,
-        "remote_sha256": "5efa16ef249598c35d459be07762a70590a0e2150f6c38f2d50f57b1a8c349a0",
+        "matches_checkout": true,
+        "remote_sha256": "871fe7dab679b75778b177b19edec2d87ae40f829f7f6347d6f5723f64bbf9f7",
         "checkout_sha256": "871fe7dab679b75778b177b19edec2d87ae40f829f7f6347d6f5723f64bbf9f7"
       },
       {
         "path": "app.js",
-        "matches_checkout": false,
-        "remote_sha256": "19eb9a5f81686270568638049cffcaed47d6ba088695fe9b92cc7545fac28c7d",
+        "matches_checkout": true,
+        "remote_sha256": "94ba084f4df05d427b2e8351acab2617c7b2d25736079441c4e34ba800d51076",
         "checkout_sha256": "94ba084f4df05d427b2e8351acab2617c7b2d25736079441c4e34ba800d51076"
       },
       {
@@ -329,5 +329,6 @@
     "app.js": "94ba084f4df05d427b2e8351acab2617c7b2d25736079441c4e34ba800d51076",
     "backend.js": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  }
+  },
+  "validated_commit": "809d488369d07bfeb184113a4335189d56559218"
 }
