@@ -1,0 +1,130 @@
+  if (card) { const b = card.querySelector('header b'), m = card.querySelector('header .muted'); return `${m ? m.textContent + ' の ' : ''}${b ? b.textContent : ''} の回答`; }
+  const pn = el.closest('[data-testid^=status-models-]');
+  if (pn) { const p = pn.dataset.testid.replace('status-models-', ''); return `${LABEL[p] || p} のモデル一覧の取得`; }
+  const ids = {judge: 'AIによる評価', analysis: '回答の分析', synth: 'まとめ', keyStatus: 'APIキーの保存・モデル一覧の取得', status: '質問の実行', runList: '履歴', tOut: '傾向', bkStatus: 'バックアップ', advStatus: '詳細設定', syncStatus: '端末間の同期'};
+  for (const [id, name] of Object.entries(ids)) if (el.closest('#' + id)) return name;
+  return '';
+}
+function noteError(msg, where) {
+  msg = String(msg || '').trim(); if (!msg || msg.length < 3) return;
+  const i = helpErrs.findIndex(x => x.msg === msg && x.where === where); if (i >= 0) helpErrs.splice(i, 1);
+  helpErrs.unshift({msg, where, at: Date.now()}); helpErrs.length = Math.min(helpErrs.length, 12);
+  if (!$('#help').hidden) renderHelpRecent();
+}
+function renderHelpRecent() {
+  const box = $('#helpRecent');
+  box.innerHTML = helpErrs.length ? '<span class="muted small">最近のエラー：</span>' + helpErrs.map((x, i) =>
+    `<button data-he="${i}" title="${esc(x.msg)}" data-testid="button-help-recent-${i}">${esc((x.where ? x.where + '：' : '') + x.msg).slice(0, 70)}</button>`).join('') : '';
+  box.querySelectorAll('[data-he]').forEach(b => b.onclick = () => openHelp(helpErrs[+b.dataset.he]));
+}
+function openHelp(x) {
+  if ($('#help').hidden) toggle('#help');
+  renderHelpModels(); renderHelpRecent();
+  if (x) $('#helpQ').value = (x.where ? `【エラーが出た場所】${x.where}\n` : '') + `【エラーの文面】${x.msg}`;
+  $('#help').scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+$('#helpBtn').onclick = () => { toggle('#help'); if (!$('#help').hidden) { renderHelpModels(); renderHelpRecent(); } };
+// 画面に出たエラーを拾い、横に「AIで調べる」を付ける
+function tagErrors(root) {
+  const list = root.matches && root.matches('.err') ? [root] : [...(root.querySelectorAll ? root.querySelectorAll('.err') : [])];
+  for (const el of list) {
+    if (el.dataset.h || el.closest('#help')) continue;
+    el.dataset.h = '1';
+    const msg = el.textContent.trim(), where = whereOf(el);
+    if (!msg) continue;
+    noteError(msg, where);
+    const b = document.createElement('button'); b.className = 'link helpme'; b.textContent = 'AIで調べる'; b.dataset.testid = 'button-helpme';
+    b.onclick = e => { e.stopPropagation(); openHelp({msg, where}); };
+    el.after(b);
+  }
+}
+new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) tagErrors(n); }).observe(document.body, {childList: true, subtree: true});
+window.addEventListener('kurabe-sync', e => { const d = e.detail || {}; if (d.state === 'error' && d.msg) noteError(d.msg, '端末間の同期'); });
+function helpPrompt(q) {
+  const ua = navigator.userAgent, dev = /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : '不明';
+  const br = /Edg\//.test(ua) ? 'Edge' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /Safari/.test(ua) ? 'Safari' : '不明';
+  const ss = window.Kurabe ? window.Kurabe.syncStatus() : {};
+  const sel = [...selected].map(k => { const i = k.indexOf(':'); return `${LABEL[k.slice(0, i)] || k.slice(0, i)} ${k.slice(i + 1)}`; });
+  return [
+    'あなたは「AIモデル くらべ」というWebアプリのサポート担当です。利用者が困っていることやエラーについて、原因と解決策を調べて日本語で答えてください。',
+    '', '【アプリの仕組み】',
+    '- ブラウザだけで動くWebアプリ（GitHub Pagesで配信）。サーバーはなく、各社の公式APIをブラウザから直接呼び出す。',
+    '- 対応: OpenAI（Responses API）、Anthropic Claude（Messages API）、Google Gemini（Gemini API / Interactions API）、xAI Grok（Responses API）、DeepSeek（Responses/Chat Completions API）、Mistral（Conversations API、Web検索なしの場合は Chat Completions）。',
+    '- APIキーは利用者の端末のブラウザ（IndexedDB）に保存。「キーの合言葉」を設定すると暗号化して同期リポジトリにも保存。',
+    '- 機能: 同じ質問を複数モデルに送って比べる / Web検索 / ディープリサーチ / あとで安く（各社のバッチAPI、約半額） / AIによる評価（審査員モデルが採点） / 回答の分析・まとめ / 傾向 / 履歴 / 端末間の同期（GitHubの非公開リポジトリにGit Data APIで保存。Fine-grained tokenでContents: Read and writeが必要） / バックアップ。',
+    '- 設定画面の項目: 「APIキー」（保存してモデル一覧を取得）、「比べるモデル」（まとめて選ぶ: 最新フラッグシップ / バランス / 最安値、選択中のモデルの×で外す）、「詳細設定」（まとめて設定: 最高品質 / 既定 / 最安値）、「端末間の同期」（リポジトリ「ユーザー名/リポジトリ名」、トークン、キーの合言葉、保存して同期、今すぐ同期、同期をやめる）、「バックアップ」。',
+    '- モデルが対応していない設定は自動で外して再実行し、注記を出す仕組みがある。',
+    '', '【利用者の今の状態】',
+    `- 端末: ${dev} / ブラウザ: ${br} / 画面の版: ${'w3'}`,
+    `- 今日: ${new Date().toLocaleDateString('ja-JP')}`,
+    `- APIキーを登録済みの会社: ${PROVIDERS.filter(p => state.keys[p]).map(p => LABEL[p]).join('、') || 'なし'}`,
+    `- 比べるモデル: ${sel.join('、') || 'なし'}`,
+    `- 同期: ${ss.on ? `オン（${ss.repo}）${ss.state === 'error' ? ' / エラー: ' + ss.msg : ''}` : 'オフ'}`,
+    `- 質問欄のスイッチ: Web検索 ${$('#searchToggle').checked ? 'オン' : 'オフ'} / ディープリサーチ ${$('#deepToggle').checked ? 'オン' : 'オフ'} / あとで安く ${$('#batchToggle').checked ? 'オン' : 'オフ'}`,
+    '', '【答え方】',
+    '- 必要に応じてWeb検索で各社の公式ドキュメント・料金・プラン・障害情報など最新の情報を確かめてから答える。確かめた情報には出典URLを付ける。',
+    '- 次の順に、短く分かりやすく: 1. 原因（可能性の高い順） 2. このアプリでの直し方（画面のどこを押すか） 3. 各社のサイト側で必要な操作（あれば） 4. それでも直らないとき。',
+    '- このアプリ自体の不具合と考えられる場合は、そうはっきり書く。',
+    '- APIキーやトークンの値を貼り付けるよう求めない。',
+    '', '【利用者の相談】', '<<<', q, '>>>',
+  ].join('\n');
+}
+$('#helpRun').onclick = async () => {
+  const q = $('#helpQ').value.trim(), v = $('#helpModel').value;
+  if (!q) { $('#helpStatus').textContent = '困っていることやエラーの文面を入れてください'; return; }
+  if (!v) { $('#helpStatus').textContent = '先に設定でAPIキーを登録してください'; return; }
+  const i = v.indexOf(':'), provider = v.slice(0, i), model = v.slice(i + 1);
+  const out = $('#helpOut'), r = {text: '', notes: [], sources: [], error: '', usage: null};
+  const paint = () => {
+    out.innerHTML = (r.text ? md(r.text) : '<span class="spin"></span> <span class="muted">調べています…</span>') +
+      (r.error ? `<p class="err">${esc(r.error)}</p>` : '') +
+      (r.notes.length ? `<p class="note">${r.notes.map(esc).join(' / ')}</p>` : '') +
+      (r.sources.length ? `<details class="srcs"><summary>参考にしたページ ${r.sources.length}件</summary><ol>${r.sources.map(s => `<li><a href="${esc(safeSourceUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('')}</ol></details>` : '');
+    out.querySelectorAll('a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
+    out.querySelectorAll('table').forEach(t => { if (t.parentElement.classList.contains('tw')) return; const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t); });
+  };
+  helpCtl = new AbortController(); $('#helpRun').disabled = true; $('#helpStop').disabled = false;
+  $('#helpStatus').textContent = `${modelName(provider, model)}（${LABEL[provider]}）に聞いています…`; paint();
+  try {
+    await askStream({provider, model, prompt: helpPrompt(q), search: $('#helpSearch').checked, options: {}}, helpCtl.signal, ev => {
+      if (ev.replace != null) r.text = ev.replace;
+      if (ev.t) r.text += ev.t;
+      if (ev.note) r.notes.push(ev.note);
+      if (ev.error) r.error = ev.error;
+      if (ev.sources) r.sources = ev.sources;
+      if (ev.usage) r.usage = ev.usage;
+      paint();
+    });
+  } catch (e) { r.error = helpCtl.signal.aborted ? '停止しました' : e.message; }
+  paint();
+  $('#helpRun').disabled = false; $('#helpStop').disabled = true;
+  const c = costOf(model, r.usage, Date.now());
+  $('#helpStatus').textContent = r.error && !r.text ? '' : `${modelName(provider, model)}（${LABEL[provider]}）の回答` + (c ? `・約$${c.toFixed(4)}（${c * 150 < 1 ? '1円未満' : '約' + Math.round(c * 150) + '円'}）` : '');
+};
+$('#helpStop').onclick = () => helpCtl && helpCtl.abort();
+
+// ---------- 起動 ----------
+(async () => {
+  try {
+    const s = await api('/api/settings');
+    state.keys = s.keys; state.models = s.models; state.notes = s.notes;
+    selected = new Set(s.selected);
+    opts = Object.assign(blankOpts(), s.options || {});
+    state.models = Object.assign(Object.fromEntries(PROVIDERS.map(p => [p, []])), s.models || {});
+    jcfg = Object.assign({judges: [], search: false, excludeSelf: true, focus: ''}, s.judge || {});
+    state.modelsAt = s.models_at || 0;
+    followPresets(); saveSel(true); saveJcfg();
+    renderAdv(); markAdvPreset();
+    renderKeys(); renderModels();
+    if (!PROVIDERS.some(p => state.keys[p]) || !selected.size) $('#setup').hidden = false;
+    refreshBatchInfo();
+    fillSync(); renderHelpModels();
+  } catch (e) {
+    $('#status').innerHTML = `<span class="err">読み込みに失敗しました: ${esc(e.message)}</span>`;
+  }
+})();
+})();
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const c = document.querySelector('.card.expanded'); if (c) c.querySelector('.wide').click();
+});

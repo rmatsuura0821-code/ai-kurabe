@@ -1,0 +1,448 @@
+  if (run.id) await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});
+  say(`${failed.length - left}人の採点をやり直しました${left ? `（${left}人はまたエラーになりました）` : ''}${run.id ? ' ・ 履歴に保存しました' : ''}`);
+}
+
+async function resumeInterrupted(...args){return exclusiveOperation(resumeInterruptedImpl,args);}
+async function resumeInterruptedImpl(run) {
+  if (!run || run !== currentRun) return;
+  const items = interruptedItems(run);
+  if (items.length) {
+    items.forEach(it => { it.autoRetry = (it.autoRetry || 0) + 1; });
+    await saveCurrent(run);   // 先に「やり直し済み」を保存する（保存できなければ送らない。繰り返しやり直さないため）
+    controller = new AbortController();
+    $('#runBtn').disabled = true; $('#stopBtn').disabled = false;
+    $('#status').textContent = `途中で切れた回答${items.length}件を自動でやり直しています…`;
+    await runPool(items, controller.signal, () => { saveCurrent(run).catch(() => {}); });
+    items.forEach(it => { (it.notes = it.notes || []).push(RESUME_NOTE); paintResult(it); });
+    await saveCurrent(run);
+    $('#status').textContent = `途中で切れた回答${items.length}件を自動でやり直しました ・ 履歴に保存しました`;
+    renderAfter();
+  }
+  const J = run.judge, judges = interruptedJudges(run);
+  if (!judges.length) return;
+  const answers = judgeEligible().map(it => ({provider: it.provider, model: it.model, rep: it.rep, text: finalText(it), sources: lastDone(it).sources || []}));
+  const same = answers.length === J.answers.length && answers.every((a, i) => J.answers[i] && a.provider === J.answers[i].provider && a.model === J.answers[i].model && (a.rep || 0) === (J.answers[i].rep || 0));
+  judges.forEach(j => { j.autoRetry = (j.autoRetry || 0) + 1; });
+  if (!same) {
+    judges.forEach(j => { j.error = '審査が途中で終わりました。回答の構成が変わったため、自動ではやり直せません。「評価する」をもう一度押してください'; });
+    await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});
+    paintJudge(J); return;
+  }
+  judges.forEach(j => { delete j.error; delete j.usage; delete j.seconds; j.text = ''; j.thoughts = ''; j.notes = []; });
+  await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});
+  jController = new AbortController();
+  if ($('#jRun')) { $('#jRun').disabled = true; $('#jStop').disabled = false; }
+  const say = t => { const e = $('#jStatus'); if (e) e.textContent = t; };
+  say(`途中で切れた審査員${judges.length}人を自動でやり直しています…`);
+  paintJudge(J);
+  await runJudgesInOrder(judges, async j => {
+    const t0 = Date.now();
+    const tick = setInterval(() => { j.elapsed = Math.round((Date.now() - t0) / 1000); paintJudge(J); }, 2000);
+    try {
+      if (jController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      await askStream({provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), j.perm.map(i => answers[i]), J.cfg), search: J.cfg.search, options: {}},
+        jController.signal, ev => {
+          if (ev.replace != null) j.text = ev.replace;
+          if (ev.t) j.text += ev.t;
+          if (ev.th) j.thoughts += ev.th;
+          if (ev.note) j.notes.push(ev.note);
+          if (ev.error) j.error = ev.error;
+          if (ev.usage) j.usage = ev.usage;
+          if (ev.done) j.seconds = ev.seconds;
+        });
+    } catch (e) {
+      j.error = jController.signal.aborted ? '停止しました' : /load failed|failed to fetch|network/i.test(e.message) ? `通信が途中で切れました（${e.message}）` : e.message;
+    }
+    clearInterval(tick);
+    j.notes.push(RESUME_NOTE);
+    finishJudge(J, j);
+    paintJudge(J);
+  });
+  await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})});
+  say(`途中で切れた審査員${judges.length}人を自動でやり直しました ・ 履歴に保存しました`);
+}
+
+async function runJudge(...args){return exclusiveOperation(runJudgeImpl,args);}
+async function runJudgeImpl() {
+  const elig = judgeEligible();
+  if (!jcfg.judges.length) { $('#jStatus').textContent = '審査員にするモデルを1つ以上選んでください'; return; }
+  const run = currentRun;
+  const answers = elig.map(it => ({provider: it.provider, model: it.model, rep: it.rep, text: finalText(it), sources: lastDone(it).sources || []}));
+  const J = {at: Date.now(), cfg: {search: jcfg.search, focus: jcfg.focus, batch: !!jcfg.batch}, answers: answers.map(a => ({provider: a.provider, model: a.model, rep: a.rep})),
+    judges: jcfg.judges.map(k => { const i = k.indexOf(':'); return {provider: k.slice(0, i), model: k.slice(i + 1), perm: shuffle(answers.length), text: '', thoughts: '', notes: []}; })};
+  run.judge = J;
+  jController = new AbortController();
+  $('#jRun').disabled = true; $('#jStop').disabled = false;
+  let done = 0; $('#jStatus').textContent = `審査中… 0 / ${J.judges.length}（通常の評価は1人ずつ実行します）`;
+  paintJudge(J);
+  let nowJ = J.judges;
+  if (jcfg.batch && run.id) {
+    const reqs = J.judges.map((j, ji) => ({j, ji})).filter(({j}) => BATCH_PROVS.includes(j.provider));
+    if (reqs.length) {
+      try {
+        const r = await api('/api/batch', {method: 'POST', body: JSON.stringify({run_id: run.id, kind: 'judge', items: reqs.map(({j, ji}) => ({
+          key: String(ji), provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), j.perm.map(i => answers[i]), J.cfg), search: J.cfg.search, options: {}}))})});
+        const sent = new Set();
+        for (const job of r.jobs) for (const k of job.keys) { const j = J.judges[+k]; if (job.status === 'pending') { j.pending=true;j.batch=true;j.batchId=job.id; sent.add(j); } else j.notes.push((job.note || 'バッチの送信に失敗しました') + '。すぐに実行しました'); }
+        nowJ = J.judges.filter(j => !sent.has(j) && !j.error);
+      } catch (e) { nowJ = J.judges; J.judges.forEach(j => j.notes.push('バッチで送れなかったため、すぐに実行しました')); }
+      paintJudge(J);
+      await api(`/api/runs/${run.id}/judge`, {method: 'PUT', body: JSON.stringify({judge: J})}).catch(() => {});
+    }
+  }
+  await runJudgesInOrder(nowJ, async j => {
+    const order = j.perm.map(i => answers[i]);
+    const t0 = Date.now();
+    const tick = setInterval(() => { j.elapsed = Math.round((Date.now() - t0) / 1000); paintJudge(J); }, 2000);
+    try {
+      if (jController.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+      await askStream({provider: j.provider, model: j.model, prompt: judgePrompt(promptCtx(run), order, J.cfg), search: J.cfg.search, options: {}},
+        jController.signal, ev => {
+          if (ev.replace != null) j.text = ev.replace;
+          if (ev.t) j.text += ev.t;
+          if (ev.th) j.thoughts += ev.th;
+          if (ev.note) j.notes.push(ev.note);
+          if (ev.error) j.error = ev.error;
+          if (ev.usage) j.usage = ev.usage;
+          if (ev.done) j.seconds = ev.seconds;
+        });
+    } catch (e) {
+      j.error = jController.signal.aborted ? '停止しました' : /load failed|failed to fetch|network/i.test(e.message) ? `通信が途中で切れました（${e.message}）` : e.message;
+    }
+    if (!jController.signal.aborted && j.error && !j.scores && CUT_RE.test(j.error) && !(j.autoRetry >= 1)) {
+      j.autoRetry = (j.autoRetry || 0) + 1;
+      (j.notes = Array.isArray(j.notes) ? j.notes : []).push(cutState(j));
+      const kept = [...j.notes];   // やり直すと注記が消えるため、切れる前の注記を残しておく
+      $('#jStatus').textContent = '通信が切れました。この画面に戻って回線がつながると、自動で1回やり直します…（やめるときは「停止」）';
+      paintJudge(J);
+      await waitForeground(jController.signal);
+      if (!jController.signal.aborted) {
+        $('#jStatus').textContent = `通信が切れた審査員をやり直しています… ${done} / ${nowJ.length}`;
+        await judgeStream(run, J, j, order, jController.signal);
+        j.notes = [...new Set([...kept, ...j.notes]), RETRY_NOTE];
+      }
+    }
+    clearInterval(tick);
+    finishJudge(J, j);
+    done++; $('#jStatus').textContent = `審査中… ${done} / ${nowJ.length}`;
+    paintJudge(J);
+  });
+  $('#jRun').disabled = false; $('#jStop').disabled = true;
+  const cost = J.judges.reduce((n, j) => n + (costOf(j.model, j.usage, J.at) || 0), 0);
+  const pendJ = J.judges.filter(j => j.pending).length;
+  $('#jStatus').textContent = pendJ ? `${pendJ}人の審査員をバッチで送信しました（約半額・結果は最大24時間後に自動で反映）` : `評価が終わりました（審査の費用 約$${cost.toFixed(3)}・約${Math.round(cost * 150)}円）`;
+  if(run.id){await api(`/api/runs/${run.id}/judge`,{method:'PUT',body:JSON.stringify({judge:J})});$('#jStatus').textContent+=' ・ 履歴に保存しました';}
+  if (pendJ) watchBatches(run);
+}
+// 審査員の出力（JSON）を読み取り、伏せ字を元の回答に戻す
+function finishJudge(J, j) {
+  const answers = J.answers;
+  {
+    const parsed = j.text ? parseJudge(j.text) : null;
+    if(parsed&&Object.keys(parsed.answers).every(L=>L.charCodeAt(0)-65<j.perm.length)){
+      // 伏せ字（A,B…）を元の回答番号に戻す
+      j.scores = {};
+      j.perm.forEach((ai, pos) => { const s = parsed.answers[letter(pos)]; if (s) j.scores[ai] = s; });
+      j.ranking = (parsed.ranking || []).map(L => j.perm[L.charCodeAt(0) - 65]).filter(x => x != null);
+      const sm = parsed.summary;   // 総評が文字ではなく {見出し: 文章} の形で返ってくるモデルがある
+      j.summary = typeof sm === 'string' ? sm : (sm && typeof sm === 'object' && !Array.isArray(sm)) ? Object.values(sm).filter(x => typeof x === 'string').join('\n') : '';
+      // コメント中の「回答A」などをモデル名に置き換える
+      const nameOf = L => { const ai = j.perm[L.charCodeAt(0) - 65]; const x = answers[ai]; return x ? `「${aName(x)}」` : '回答' + L; };
+      const fix = t => String(t || '').replace(/回答\s?([A-Z])(?![A-Za-z])/g, (_, L) => nameOf(L));
+      j.summary = fix(j.summary);
+      Object.values(j.scores).forEach(s => { s.good = fix(s.good); s.bad = fix(s.bad); });
+      j.text = '';  // 解析できたら生の出力は保存しない
+      if (parsed.salvaged) j.notes = [...new Set([...(Array.isArray(j.notes) ? j.notes : []), SALVAGE_NOTE])];
+    } else if (!j.error) j.error = '採点結果を読み取れませんでした（出力の形式が想定と違います）';
+  }
+}
+
+function aggregate(J) {
+  const rows = J.answers.map((a, ai) => {
+    const all = J.judges.filter(j => j.scores && j.scores[ai]);
+    const others = all.filter(j => j.provider !== a.provider);
+    const use = jcfg.excludeSelf && others.length ? others : all;
+    const avg = k => { const v = use.map(j => sc(j.scores[ai][k])).filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+    const r = {ai, a, n: use.length, selfOnly: jcfg.excludeSelf && !others.length && all.length > 0, overall: avg('overall')};
+    CRIT.forEach(([k]) => r[k] = avg(k));
+    return r;
+  });
+  const ranked = rows.filter(r => r.overall != null).sort((x, y) => y.overall - x.overall);
+  ranked.forEach((r, i) => r.rank = i > 0 && Math.abs(r.overall - ranked[i - 1].overall) < 1e-9 ? ranked[i - 1].rank : i + 1);
+  return rows.sort((x, y) => (x.rank ?? 99) - (y.rank ?? 99));
+}
+function paintJudge(J) {
+  const out = $('#jOut'); if (!out) return;
+  const f1 = v => v == null ? '—' : (+v.toFixed(1)).toString();
+  const jname = j => modelName(j.provider, j.model);
+  const anyScore = J.judges.some(j => j.scores);
+  let h = '';
+  if (anyScore) {
+    const rows = aggregate(J);
+    h += `<div class="tw"><table class="jtable"><thead><tr><th>順位</th><th>回答したモデル</th><th>総合</th>${CRIT.map(([, l]) => `<th>${l}</th>`).join('')}${J.judges.map(j => `<th class="jcol" title="${esc(j.model)}">${esc(jname(j))}<br><small>の総合</small></th>`).join('')}</tr></thead><tbody>` +
+      rows.map(r => `<tr><td class="num">${r.rank ?? '—'}</td><td><b>${esc(aName(r.a))}</b><br><small class="muted">${LABEL[r.a.provider]}${r.selfOnly ? '・自社の審査員のみ' : ''}</small></td>
+        <td class="num"><b>${f1(r.overall)}</b><span class="bar"><span style="width:${(r.overall || 0) * 10}%"></span></span></td>
+        ${CRIT.map(([k]) => `<td class="num">${f1(r[k])}</td>`).join('')}
+        ${J.judges.map(j => { const s = j.scores && j.scores[r.ai]; const self = j.provider === r.a.provider; return `<td class="num${self ? ' self' : ''}" title="${self ? '自社モデルの回答' : ''}">${s ? f1(sc(s.overall)) : '—'}${self ? '<small>自社</small>' : ''}</td>`; }).join('')}</tr>`).join('') +
+      `</tbody></table></div>
+      <p class="muted small">点数は審査員の平均です${jcfg.excludeSelf ? '（自社モデルの回答への採点＝灰色は平均から除外。他社の審査員がいない場合だけ含めます）' : ''}。AIの採点は目安で、同じ回答でも実行ごとに多少ぶれます。</p>`;
+  }
+  h += J.judges.map((j, ji) => {
+    const head = `${esc(jname(j))} <span class="muted">${LABEL[j.provider]}</span>`;
+    const meta = [];
+    if (j.seconds != null) meta.push(fmtSec(j.seconds));
+    if (j.batch && !j.pending) meta.push('バッチ（約半額）');
+    const c = costOf(j.model, j.usage); if (c != null) meta.push(`約$${c.toFixed(3)}（約${Math.round(c * 150)}円）`);
+    if (j.usage) meta.push(`入力${j.usage.in ?? '?'} / 出力${j.usage.out ?? '?'}トークン`);
+    let body;
+    if (j.scores) {
+      const order = (j.ranking && j.ranking.length ? j.ranking : Object.keys(j.scores).map(Number));
+      body = (j.summary ? `<p>${esc(j.summary)}</p>` : '') + '<ol class="jlist">' + order.filter(ai => j.scores[ai]).map(ai => {
+        const s = j.scores[ai], a = J.answers[ai];
+        return `<li><b>${esc(aName(a))}</b> <span class="muted">総合 ${f1(sc(s.overall))}点</span>${j.provider === a.provider ? ' <span class="selftag">自社</span>' : ''}
+          ${s.good ? `<div><span class="gtag">良い点</span>${esc(s.good)}</div>` : ''}${s.bad ? `<div><span class="btag">改善点</span>${esc(s.bad)}</div>` : ''}</li>`;
+      }).join('') + '</ol>';
+    } else if (j.error) body = `<p class="err">${esc(j.error)}</p>` + (j.text ? `<details><summary>審査員の出力</summary><div>${md(j.text)}</div></details>` : '');
+    else if (j.pending) body = `<div class="pendbox"><span class="clock" aria-hidden="true"></span><span>バッチで審査中です（約半額）。結果は最大24時間後に届き、自動で反映されます。</span></div>`;
+    else body = `<p class="muted"><span class="spin"></span> 審査中…${j.elapsed ? `（${j.elapsed}秒経過）` : ''}${j.thoughts ? ' 考えています' : j.text ? ' 採点を書いています' : ''}</p>`;
+    if (j.notes && j.notes.length) body += `<p class="note">${j.notes.map(esc).join(' / ')}</p>`;
+    return `<details class="jcard" ${!j.scores ? 'open' : ''} data-testid="judge-detail-${ji}"><summary>${head} の評価${j.scores ? '' : j.error ? '（エラー）' : j.pending ? '（バッチ待ち）' : '（審査中）'}</summary>${body}${meta.length ? `<p class="muted small">${meta.join(' ・ ')}</p>` : ''}</details>`;
+  }).join('');
+  // 開閉状態を保つ
+  const openState = [...out.querySelectorAll('details.jcard')].map(d => d.open);
+  out.innerHTML = h;
+  if (openState.length) out.querySelectorAll('details.jcard').forEach((d, i) => { if (openState[i] != null && J.judges[i].scores) d.open = openState[i]; });
+}
+
+// ---------- 傾向（採点の蓄積） ----------
+$('#tDays').onchange = () => loadTrends();
+$('#tMode').onchange = () => loadTrends();
+$('#tGenre').onchange = () => loadTrends();
+let tAxis = 'cost';
+const yen = c => c == null ? '—' : (c * 150 >= 10 ? Math.round(c * 150) + '円' : c * 150 >= 0.1 ? (+(c * 150).toFixed(1)) + '円' : c * 150 > 0 ? '0.1円未満' : '0円');
+async function loadTrends() {
+  const out = $('#tOut'); out.innerHTML = '<p class="muted"><span class="spin"></span> 集計中…</p>';
+  let d;
+  const gSel = $('#tGenre');
+  try { d = await api(`/api/stats?days=${$('#tDays').value}&mode=${$('#tMode').value}&genre=${encodeURIComponent(gSel.value)}`); }
+  catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  if (gSel.options.length <= 1 && d.genreList) gSel.insertAdjacentHTML('beforeend', d.genreList.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join(''));
+  $('#tInfo').textContent = `評価済みの実行 ${d.runs}回`;
+  if (!d.models.length) { out.innerHTML = '<p class="muted">まだ評価データがありません。比べたあとに「AIによる評価」を実行すると、ここに蓄積されます。</p>'; return; }
+  const f1 = v => v == null ? '—' : (+v.toFixed(1)).toString();
+  const name = m => DR_AGENTS[m.model] || modelName(m.provider, m.model);
+  const mname = m => name(m) + (m.isDeep && !DR_AGENTS[m.model] ? '（ディープリサーチ）' : '');
+  const ms = d.models;
+  // 全モデル平均との差で得意・不得意を出す
+  const avgOf = k => { const v = ms.map(m => m.scores[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const base = Object.fromEntries(CRIT.map(([k]) => [k, avgOf(k)]));
+  const med = arr => { const v = arr.filter(x => x != null).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+  const mLen = med(ms.map(m => m.length)), mSec = med(ms.map(m => m.seconds));
+  ms.forEach(m => { m.cost = m.usage ? costOf(m.model, m.usage) : null; });
+  const mCost = med(ms.map(m => m.cost));
+  const traits = m => {
+    const t = [];
+    const diffs = CRIT.map(([k, l]) => [l, m.scores[k] != null && base[k] != null ? m.scores[k] - base[k] : null]).filter(x => x[1] != null);
+    diffs.filter(x => x[1] >= 0.4).sort((a, b) => b[1] - a[1]).slice(0, 2).forEach(([l, v]) => t.push(`<span class="gtag">強み</span>${l} +${v.toFixed(1)}`));
+    diffs.filter(x => x[1] <= -0.4).sort((a, b) => a[1] - b[1]).slice(0, 2).forEach(([l, v]) => t.push(`<span class="btag">弱み</span>${l} ${v.toFixed(1)}`));
+    if (ms.length >= 2) {
+      if (m.length && mLen && m.length > mLen * 1.5) t.push('長文'); else if (m.length && mLen && m.length < mLen * 0.6) t.push('簡潔');
+      if (m.seconds && mSec && m.seconds > mSec * 1.8) t.push('遅め'); else if (m.seconds && mSec && m.seconds < mSec * 0.5) t.push('速い');
+      if (m.cost != null && mCost && m.cost > mCost * 3) t.push('高コスト'); else if (m.cost != null && mCost && m.cost < mCost / 3) t.push('低コスト');
+    }
+    return t.map(x => `<span class="trait">${x}</span>`).join('');
+  };
+  const cell = v => `<td class="num">${f1(v)}<span class="bar"><span style="width:${(v || 0) * 10}%"></span></span></td>`;
+  let h = (d.runs < 3 ? '<p class="note">まだデータが少ないため、傾向は目安です。評価を重ねるほど信頼できるようになります。</p>' : '') +
+    `<div class="tw"><table class="jtable ttable"><thead><tr><th>順位</th><th>モデル</th><th>総合</th>${CRIT.map(([, l]) => `<th>${l}</th>`).join('')}
+      <th>1位率</th><th>平均順位</th><th title="同じモデルを複数回実行したときの総合点の差（小さいほど安定）">ブレ</th><th>平均費用</th><th>平均時間</th><th>平均文字数</th></tr></thead><tbody>` +
+    ms.map((m, i) => `<tr><td class="num">${m.scores.overall != null ? i + 1 : '—'}</td>
+      <td><b>${esc(mname(m))}</b><br><small class="muted">${LABEL[m.provider]}・${m.runs}回（採点${m.evals}件）${m.selfOnly ? `・自社採点のみ${m.selfOnly}回` : ''}</small><div class="traits">${traits(m)}</div></td>
+      ${cell(m.scores.overall)}${CRIT.map(([k]) => cell(m.scores[k])).join('')}
+      <td class="num">${m.contests ? Math.round(m.wins / m.contests * 100) + '%' : '—'}<br><small class="muted">${m.wins}/${m.contests}</small></td>
+      <td class="num">${m.avgRank != null ? f1(m.avgRank) : '—'}<br><small class="muted">${m.avgField ? `/${f1(m.avgField)}件中` : ''}</small></td>
+      <td class="num">${m.spread != null ? '±' + f1(m.spread / 2) : '—'}<br><small class="muted">${m.spreadN ? m.spreadN + '回' : ''}</small></td>
+      <td class="num">${yen(m.cost)}</td>
+      <td class="num">${m.seconds != null ? Math.round(m.seconds) + '秒' : '—'}</td>
+      <td class="num">${m.length != null ? Math.round(m.length).toLocaleString() : '—'}</td></tr>`).join('') +
+    '</tbody></table></div><p class="muted small">「強み・弱み」は評価に登場した全モデルの平均との差です。ディープリサーチで答えた回は別の行で集計します。1位率は同じ質問で比べたときに総合1位だった割合、ブレは「実行回数」を2回以上にしたときの総合点の振れ幅（±、小さいほど安定）、費用は1ドル150円の概算（Web検索料金・Deep Researchエージェントの料金は含みません）。</p>';
+  h += `<h3 class="th3">費用対効果</h3><div class="row"><span class="muted">横軸</span><div class="seg" role="group" aria-label="横軸">
+      <button data-axis="cost" class="${tAxis === 'cost' ? 'on' : ''}" data-testid="button-axis-cost">費用</button><button data-axis="time" class="${tAxis === 'time' ? 'on' : ''}" data-testid="button-axis-time">時間</button></div></div>
+    <div id="tChart" class="chart" data-testid="chart-value"></div>
+    <p class="muted small">上ほど点が高く、左ほど安い（速い）モデルです。線で結んだ点は「それより安くて点が高いモデルがない」お得なモデル（効率のよい境界線）です。横軸は対数目盛です。</p>`;
+  h += genreMatrix(d, mname);
+  h += '<h3 class="th3">審査員のくせ</h3>';
+  h += d.judges.length ? `<div class="tw"><table class="jtable"><thead><tr><th>審査員</th><th>採点数</th><th>付けた点の平均</th><th>他の審査員とのずれ</th><th>自社びいき</th></tr></thead><tbody>` +
+    d.judges.map(j => `<tr><td><b>${esc(name(j))}</b><br><small class="muted">${LABEL[j.provider]}・${j.runs}回</small></td>
+      <td class="num">${j.n}</td><td class="num">${f1(j.avgGiven)}</td>
+      <td class="num">${j.dev != null ? '±' + j.dev.toFixed(1) : '—'}</td>
+      <td class="num">${j.selfDiff != null ? `${j.selfDiff >= 0 ? '+' : ''}${j.selfDiff.toFixed(1)}点<br><small class="muted">${j.selfN}件</small>` : '—'}</td></tr>`).join('') +
+    '</tbody></table></div><p class="muted small">「付けた点の平均」が高いほど甘め、低いほど辛め。「ずれ」は同じ回答への他の審査員の平均との差の大きさ。「自社びいき」は自社モデルの回答に、他の審査員より何点高く付けたか（プラスならひいき気味）。</p>' : '<p class="muted">審査員のデータはまだありません。</p>';
+  h += '<h3 class="th3">最近のコメント</h3>' + ms.filter(m => m.comments.length).map(m => `<details class="jcard"><summary>${esc(mname(m))} <span class="muted">${LABEL[m.provider]}</span></summary><ul class="jlist">` +
+    m.comments.map(c => { const i = c.judge.indexOf(':'); const jn = modelName(c.judge.slice(0, i), c.judge.slice(i + 1)); const dt = new Date(c.at * 1000);
+      return `<li><span class="muted">${dt.getMonth() + 1}/${dt.getDate()}・${esc(jn)}・総合${f1(c.score)}点</span>${c.good ? `<div><span class="gtag">良い点</span>${esc(c.good)}</div>` : ''}${c.bad ? `<div><span class="btag">改善点</span>${esc(c.bad)}</div>` : ''}</li>`; }).join('') + '</ul></details>').join('');
+  out.innerHTML = h;
+  const draw = () => { $('#tChart').innerHTML = valueChart(ms, tAxis, mname); out.querySelectorAll('[data-axis]').forEach(b => b.classList.toggle('on', b.dataset.axis === tAxis)); };
+  out.querySelectorAll('[data-axis]').forEach(b => b.onclick = () => { tAxis = b.dataset.axis; draw(); });
+  draw();
+}
+
+// ---------- 履歴 ----------
+async function loadRuns(limit = 100) {
+  const ul = $('#runList'); ul.innerHTML = '<li class="muted"><span class="spin"></span> 読み込み中…</li>';
+  try {
+    const runs = await api('/api/runs?limit=' + limit);
+    if (!runs.length) { ul.innerHTML = '<li class="muted">まだ履歴はありません。</li>'; return; }
+    ul.innerHTML = '';
+    runs.forEach(r => {
+      const li = document.createElement('li');
+      const d = new Date(r.at * 1000);
+      li.innerHTML = `<span class="muted">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</span>
+        <button class="open" data-testid="button-open-run-${r.id}">${esc(r.prompt)}</button>
+        <span class="muted">${esc(r.genre || '')}・${r.count}件${r.turns > 1 ? `・${r.turns}往復` : ''}</span>
+        <button class="link del" data-testid="button-delete-run-${r.id}">削除</button>`;
+      li.querySelector('.open').onclick = () => openRun(r.id);
+      li.querySelector('.del').onclick=async()=>{try{await api('/api/runs/'+r.id,{method:'DELETE'});li.remove();}catch(e){$('#status').textContent=e.message;}};
+      ul.appendChild(li);
+    });
+    if (runs.length >= limit) {
+      const li = document.createElement('li');
+      li.innerHTML = '<button class="link" data-testid="button-more-runs">さらに古い履歴を表示（100件ずつ）</button>';
+      li.querySelector('button').onclick = () => loadRuns(limit + 100);
+      ul.appendChild(li);
+    }
+  } catch (e) { ul.innerHTML = `<li class="err">${esc(e.message)}</li>`; }
+}
+async function openRun(id){if(operationBusy){$('#status').textContent='処理中のため履歴は切り替えられません。終了か停止を待ってください。';return;}
+  const r = await api('/api/runs/' + id);
+  $('#prompt').value = r.prompt;
+  const ex = r.extra || {};
+  currentRun = {id: r.id, prompt: r.prompt, items: r.results, judge: r.judge || null, at: r.at * 1000,
+    genre: ex.genre, repeat: ex.repeat || 1, analysis: ex.analysis || null, synth: ex.synthesis || null};
+  hideAfter();
+  const grid = $('#results'); grid.innerHTML = '';
+  r.results.forEach(it => { grid.appendChild(makeCard(it)); turnsOf(it).forEach(paintResult); });
+  $('#history').hidden = true;
+  $('#status').textContent = `履歴を表示中（${new Date(r.at * 1000).toLocaleString('ja-JP')}）`;
+  renderAfter();
+  if (hasPending(currentRun)) checkBatches(currentRun);
+  const afterBg = () => { if (interruptedItems(currentRun).length || interruptedJudges(currentRun).length) resumeInterrupted(currentRun); };
+  if (bgItems(currentRun).length) resumeBg(currentRun).then(afterBg, afterBg); else afterBg();
+}
+
+// ---------- 比べたあとのパネル ----------
+function hideAfter() { ['#runbar', '#follow', '#analysis', '#judge', '#synth'].forEach(id => $(id).hidden = true); }
+function renderAfter() { renderRunbar(); renderFollow(); renderAnalysis(); renderJudge(); renderSynth(); }
+// 全社のモデルから1つ選ぶ
+function modelSelectHtml(cur) {
+  let h = '';
+  for (const p of PROVIDERS.filter(p => state.keys[p] && (state.models[p] || []).length)) {
+    for (const F of organize(p, true).families.filter(F => !F.key.startsWith('zz'))) {
+      h += `<optgroup label="${esc(LABEL[p] + '・' + F.label)}">` + F.groups.map(g => {
+        const v = p + ':' + g.main.id, t = g.tier != null ? `［${TIER_NAMES[g.tier]}］` : '';
+        return `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(prettyName(p, g.main))} ${t}</option>`;
+      }).join('') + '</optgroup>';
+    }
+  }
+  return h || '<option value="">（モデルがありません）</option>';
+}
+const splitKey = k => { const i = (k || '').indexOf(':'); return i < 0 ? null : {provider: k.slice(0, i), model: k.slice(i + 1)}; };
+const answered = () => currentRun ? currentRun.items.filter(it => lastDone(it)) : [];
+
+// ジャンルと書き出し
+const GENRES = ['お出かけ・生活', '調べもの・最新情報', '文章作成', '要約・翻訳', 'プログラミング', '計算・論理', 'アイデア出し', '相談・アドバイス', 'その他'];
+function renderRunbar() {
+  const bar = $('#runbar');
+  if (!currentRun || !answered().length) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const g = currentRun.genre;
+  bar.innerHTML = `<label class="muted">ジャンル <select id="genreSel" data-testid="select-genre" ${currentRun.id ? '' : 'disabled'}>
+      ${g ? '' : '<option value="">判定中…</option>'}${GENRES.map(x => `<option ${x === g ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+    <span class="muted small">（自動判定。違っていたら直せます。傾向のジャンル別成績に使います）</span>
+    <span class="grow1"></span>
+    <span class="muted">書き出す</span>
+    <button id="exMd" data-testid="button-export-md">Markdown</button>
+    <button id="exHtml" data-testid="button-export-html">HTML</button>
+    <button id="exCopy" data-testid="button-export-copy">コピー</button>`;
+  $('#genreSel').onchange = e => { currentRun.genre = e.target.value; saveExtra({genre: currentRun.genre}); };
+  $('#exMd').onclick = () => download(fileBase() + '.md', exportMd(), 'text/markdown');
+  $('#exHtml').onclick = () => download(fileBase() + '.html', exportHtml(), 'text/html');
+  $('#exCopy').onclick = async e => {
+    try { await navigator.clipboard.writeText(exportMd()); e.target.textContent = 'コピーしました'; }
+    catch { e.target.textContent = 'コピーできませんでした'; }
+    setTimeout(() => e.target.textContent = 'コピー', 1500);
+  };
+}
+
+// ---------- 続けて質問・討論 ----------
+function renderFollow() {
+  const sec = $('#follow');
+  if (!currentRun || !answered().length || currentRun.busy === 'run') { sec.hidden = true; return; }
+  sec.hidden = false;
+  if (sec.dataset.ready === String(currentRun.id || 'new') + answered().length) return;   // 入力中の文字を消さない
+  sec.dataset.ready = String(currentRun.id || 'new') + answered().length;
+  const n = answered().length;
+  sec.innerHTML = `<h2>続けて質問・討論</h2>
+    <p class="muted">これまでの会話を覚えたまま、全モデルに同じ追加の質問を送ります。「討論する」は、他のモデルの最新の回答を名前を伏せて見せ、誤りの指摘・反論をさせたうえで回答を修正させます。</p>
+    <textarea id="fuText" rows="2" placeholder="続けて質問（例: 雨の日ならどう変わる？）" data-testid="input-followup"></textarea>
+    <div class="row">
+      <button class="primary" id="fuSend" data-testid="button-followup-send">全モデルに送る</button>
+      <button id="debBtn" ${n < 2 ? 'disabled title="2つ以上の回答が必要です"' : ''} data-testid="button-debate">討論する</button>
+      <button id="fuStop" disabled data-testid="button-followup-stop">停止</button>
+      <span class="muted" id="fuStatus" data-testid="status-followup">${n}モデルに送ります</span>
+    </div>`;
+  $('#fuSend').onclick = () => sendFollow('followup');
+  $('#debBtn').onclick = () => sendFollow('debate');
+  $('#fuStop').onclick = () => controller && controller.abort();
+  $('#fuText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendFollow('followup'); });
+}
+function debatePrompt(others) {
+  return ['同じ質問に、他のAIも回答しました（名前は伏せてあります）。', '',
+    ...others.flatMap((t, i) => [`【他の回答${i + 1}】`, '<<<', t, '>>>', '']),
+    'これらの回答と、あなたの直前の回答を比べて、次の順に書いてください。',
+    '1. 他の回答の誤り・根拠の弱い点・抜けている点を具体的に指摘する（正しい点は正しいと認める）',
+    '2. あなた自身の回答の誤りや弱点を正直に認める',
+    '3. 反論されそうな点には、根拠を示して反論・補強する',
+    `最後に「${REVISED}」という見出しを付けて、討論を踏まえた最終的な回答を全文で書いてください。`].join('\n');
+}
+async function sendFollow(...args){return exclusiveOperation(sendFollowImpl,args);}
+async function sendFollowImpl(kind) {
+  const run = currentRun, base = answered();
+  if (!run || !base.length || run.busy) return;
+  let text = '';
+  if (kind === 'followup') { text = $('#fuText').value.trim(); if (!text) return $('#fuText').focus(); }
+  const nDeb = Math.max(0, ...base.map(it => (it.follow || []).filter(s => s.kind === 'debate').length)) + 1;
+  const latest = base.map(it => ({it, t: anonymize(finalText(it), it)}));   // 送る前の最新の回答
+  const subs = [];
+  for (const it of base) {
+    let sub;
+    if (kind === 'followup') sub = {kind, prompt: text, sent: text};
+    else {
+      const others = latest.filter(x => x.it !== it).map(x => x.t);
+      if (!others.length) continue;
+      sub = {kind, label: `討論 ${nDeb}回目`, prompt: `討論 ${nDeb}回目`, sent: debatePrompt(others)};
+    }
+    (it.follow || (it.follow = [])).push(sub);
+    addSubEl(it, sub); subs.push(sub);
+    EL.get(sub).body.innerHTML = '<span class="spin"></span> <span class="muted">待機中</span>';
+  }
+  if (!subs.length) return;
+  run.busy = kind;
+  controller = new AbortController();
+  ['#fuSend', '#debBtn', '#runBtn'].forEach(id => $(id).disabled = true); $('#fuStop').disabled = false;
+  let done = 0; const st = $('#fuStatus');
+  st.textContent = `${kind === 'debate' ? '討論中' : '回答中'}… 0 / ${subs.length}`;
+  await runPool(subs, controller.signal, () => { st.textContent = `${kind === 'debate' ? '討論中' : '回答中'}… ${++done} / ${subs.length}`; });
+  run.busy = null;
+  $('#fuStop').disabled = true; $('#runBtn').disabled = false;
+  if (kind === 'followup') $('#fuText').value = '';
+  await saveCurrent();
+  $('#follow').dataset.ready = '';
+  renderAfter();
+  $('#fuStatus').textContent = `${kind === 'debate' ? `討論 ${nDeb}回目` : '続けての質問'}が終わりました（履歴に保存しました）`;
+}
+
+// ---------- 違いの分析（差分の強調・主張の突き合わせ） ----------
+function analysisPrompt(run, list) {
+  const L = list.map((_, i) => letter(i));
+  const lines = ['あなたは複数のAIの回答を比べる分析者です。以下の【質問】への回答を読み比べ、共通点・それぞれにしかない指摘・主張の食い違いを整理してください。点数や優劣は付けないでください。',

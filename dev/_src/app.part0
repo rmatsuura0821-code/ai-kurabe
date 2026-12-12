@@ -1,0 +1,522 @@
+(() => {
+const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
+const raw = window.__API_BASE__ || '';
+const unresolved = raw.startsWith('__PORT_');
+if (unresolved && !LOCAL.has(location.hostname)) {
+  document.body.innerHTML = '<p style="padding:24px">読み込みに失敗しました（設定エラー）。</p>';
+  throw new Error('Backend proxy placeholder was not rewritten');
+}
+const API = unresolved ? 'http://localhost:8000' : raw.replace(/\/$/, '');
+
+const $ = s => document.querySelector(s);
+const LABEL = {openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', xai: 'Grok', deepseek: 'DeepSeek', mistral: 'Mistral'};
+const PCOLOR = {openai: '#10a37f', anthropic: '#c96442', gemini: '#4285f4', xai: '#7a7a7a', deepseek: '#4d6bfe', mistral: '#e8590c'};
+const PROVIDERS = Object.keys(LABEL);
+const CONCURRENCY = 4;
+
+let state = {keys: {}, models: Object.fromEntries(PROVIDERS.map(p => [p, []])), notes: {}};
+function blankOpts() { return Object.fromEntries(['common', ...PROVIDERS].map(k => [k, {}])); }
+let selected = new Set();
+let controller=null;
+let operationBusy=false,storageDirty=false;
+async function exclusiveOperation(fn,args){
+ if(operationBusy){$('#status').textContent='別の処理を実行中です。終了または停止を待ってください。';return;}operationBusy=true;
+ try{return await fn(...args);}catch(e){$('#status').textContent='処理を完了できませんでした: '+e.message;}
+ finally{operationBusy=false;if(storageDirty){storageDirty=false;reloadSettings().catch(()=>{});}if(currentRun)currentRun.busy=null;for(const[s,disabled]of [['#runBtn',false],['#stopBtn',true],['#jRun',false],['#jStop',true],['#fuSend',false],['#debBtn',false],['#fuStop',true]]){const e=$(s);if(e)e.disabled=disabled;}}
+}
+
+
+async function api(path, opts = {}) {
+  const r = await fetch(API + path, {credentials: 'same-origin', ...opts,
+    headers: {'Content-Type': 'application/json', ...(opts.headers || {})}});
+  if (!r.ok) {
+    let msg = `HTTP ${r.status}`;
+    try { const j = await r.json(); msg = j.detail || msg; } catch {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function safeSourceUrl(url){try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)?u.href:'#';}catch{return '#';}}
+function md(text) {
+  if (window.marked && window.DOMPurify) {
+    try {
+      // 回答に入っている画像は自動では読み込まない（読み込むと、画像の置き場所に利用者の接続元が伝わるため）。押せば開けるリンクに置き換える
+      const t = document.createElement('template');
+      t.innerHTML = DOMPurify.sanitize(marked.parse(text, {breaks: true}), {FORBID_TAGS: ['picture', 'source', 'video', 'audio', 'track', 'style', 'svg', 'math', 'input'], FORBID_ATTR: ['style', 'srcset', 'background', 'poster']});
+      for (const im of [...t.content.querySelectorAll('img')]) {
+        const href = safeSourceUrl(im.getAttribute('src') || ''), alt = im.getAttribute('alt') || '';
+        const n = document.createElement(href !== '#' && !im.closest('a') ? 'a' : 'span');
+        if (n.tagName === 'A') { n.href = href; n.target = '_blank'; n.rel = 'noopener noreferrer'; n.title = '画像は自動では読み込みません。押すと別の画面で開きます'; }
+        n.textContent = '［画像' + (alt ? '：' + alt : '') + '］';
+        im.replaceWith(n);
+      }
+      return t.innerHTML;
+    } catch {}
+  }
+  return '<div style="white-space:pre-wrap">' + esc(text) + '</div>';
+}
+
+// ---------- 設定 ----------
+function renderKeys() {
+  for (const p of PROVIDERS) {
+    const el = $('#k_' + p);
+    el.value = '';
+    el.placeholder = state.keys[p] ? `登録済み（${state.keys[p]}）・変更する場合のみ入力` : '未登録';
+  }
+}
+function updateInfo() { renderPresets(); }   // 「設定」ボタンの表示はセット判定と一緒に更新
+// ---------- モデルの整理（世代 → 系統 → 版） ----------
+// 区分はモデル名に含まれる語からの目安（各社の公式ラインナップ表記に準拠）
+const TIER_NAMES = ['最上位', '上位', '中位', '廉価'];
+const TIER_WORDS = [
+  ['astra', 'fable', 'mythos', 'carbon', 'ultra'],
+  ['sol', 'opus', 'argon'],
+  ['terra', 'sonnet', 'mini', 'flash', 'hydrogen', 'small'],
+  ['luna', 'haiku', 'nano', 'lite', '8b'],
+];
+const VARIANT_RE = /(-\d{8}|-\d{4}|-\d{4}-\d{2}-\d{2}|-\d{3}|-latest|-preview(-[\d-]+)?|-exp(-[\d-]+)?|-\d{2}-\d{4}|-customtools)$/i;
+const EXTRA_NON_CHAT = /(banana|image|tts|lyria|transcribe|realtime|audio|embedding|antigravity|deep-research)/i;
+function baseOf(id) { let b = id, prev; do { prev = b; b = b.replace(VARIANT_RE, ''); } while (b !== prev); return b; }
+function tokens(id) { return id.toLowerCase().split(/[-_.:/@\s]+/); }
+function isChat(m) { return m.chat && !EXTRA_NON_CHAT.test(m.id); }
+const CODE_MODEL = /(build|codestral|devstral|coder|codex)/i;
+function tierOf(p, id) {
+  const w = new Set(tokens(id));
+  if (p === 'xai') {
+    if (w.has('non')) return 3;
+    if (w.has('build') || w.has('reasoning') || w.has('mini') || w.has('fast')) return 2;
+    return 1;
+  }
+  if (p === 'deepseek') return w.has('pro') ? 1 : w.has('flash') ? 3 : 2;
+  if (p === 'mistral') {
+    if (w.has('large')) return 1;
+    if (w.has('medium') || /^(codestral|devstral|magistral)/.test(id)) return 2;
+    if (w.has('small') || /^ministral/.test(id)) return 3;
+    return null;
+  }
+  if (w.has('lite')) return 3;
+  if (p === 'openai' && w.has('pro')) return 0;
+  for (let t = 0; t < TIER_WORDS.length; t++) if (TIER_WORDS[t].some(x => w.has(x))) return t;
+  if (w.has('pro')) return 1;
+  if (p === 'openai' && /^(gpt-\d|o\d)/.test(id)) return 1;   // 無印のGPT／oシリーズ
+  return null;
+}
+// バージョン番号（並べ替え用）
+function verOf(p, id) {
+  let r;
+  if (p === 'openai') { if ((r = id.match(/gpt-(\d+(?:\.\d+)?)(o)?/))) return parseFloat(r[1]) - (r[2] ? 0.05 : 0); if ((r = id.match(/^o(\d+)/))) return parseInt(r[1]); }
+  if (p === 'anthropic') {
+    if ((r = id.match(/claude-[a-z]+-(\d+)(?:-(\d{1,2}))?(?=-|$)/))) return parseFloat(r[1] + '.' + (r[2] || '0'));
+    if ((r = id.match(/claude-(\d+)(?:-(\d))?-/))) return parseFloat(r[1] + '.' + (r[2] || '0'));
+  }
+  if (p === 'gemini') { if ((r = id.match(/-(\d+(?:\.\d+)?)(?=-|$)/))) return parseFloat(r[1]); }
+  if (p === 'xai') { if ((r = id.match(/^grok-(?:build-)?(\d+(?:\.\d+)?)/))) return parseFloat(r[1]); }
+  if (p === 'deepseek') { if ((r = id.match(/-v(\d+(?:\.\d+)?)/))) return parseFloat(r[1]); return 0; }
+  if (p === 'mistral') {
+    if ((r = id.match(/-(\d{2})(\d{2})$/))) return parseFloat(r[1] + '.' + r[2]);
+    if ((r = id.match(/-(\d+)-(\d+)$/))) return parseFloat(r[1] + '.' + r[2]);
+  }
+  return 0;
+}
+// 世代（シリーズ）
+function genOf(p, m) {
+  const id = m.id.toLowerCase();
+  if (!isChat(m)) return {key: 'zz-other', label: 'その他（音声・画像など）', rank: -9};
+  if (/-latest$/.test(id) && !/\d/.test(id.replace(/-latest$/, ''))) return {key: 'zz-alias', label: '最新版への別名（自動で切り替わる）', rank: -8};
+  const v = verOf(p, id), major = Math.floor(v + 0.1);
+  if (p === 'openai') {
+    if (/^o\d/.test(id)) return {key: 'o', label: 'o シリーズ（推論）', rank: 4.5};
+    if (/^(chatgpt-)?gpt-\d/.test(id)) return {key: 'gpt-' + major, label: `GPT-${major} 世代`, rank: major};
+  }
+  if (p === 'anthropic' && v) return {key: 'claude-' + major, label: `Claude ${major} 世代`, rank: major};
+  if (p === 'gemini') {
+    if (/^gemini-omni/.test(id)) return {key: 'omni', label: 'Gemini Omni', rank: -1};
+    if (/^gemma/.test(id)) return {key: 'gemma', label: 'Gemma（オープンモデル）', rank: -2};
+    if (/^gemini-\d/.test(id)) return {key: 'gemini-' + major, label: `Gemini ${major} 世代`, rank: major};
+  }
+  if (p === 'xai' && /^grok/.test(id)) return {key: 'grok-' + major, label: `Grok ${major} 世代`, rank: major};
+  if (p === 'deepseek') return {key: 'deepseek', label: 'DeepSeek', rank: 1};
+  if (p === 'mistral') {
+    if (/^(codestral|devstral)/.test(id)) return {key: 'mistral-code', label: 'Mistral（コード向け）', rank: 0.5};
+    if (/^(mistral|ministral|magistral|pixtral)/.test(id)) return {key: 'mistral', label: 'Mistral', rank: 1};
+  }
+  return {key: 'zz-misc', label: 'その他', rank: -7};
+}
+// 系統（例: gpt-6.1-sol と gpt-6-sol は同じ「sol」系統）
+function lineOf(m) {
+  const t = tokens(baseOf(m.id)).filter(x => !/^\d+(\.\d+)?o?$/.test(x) && x !== 'chatgpt');
+  return t.join('-') || m.id;
+}
+function prettyName(p, m) {
+  if (p === 'openai') return m.id;
+  return m.name && m.name !== m.id ? m.name : m.id;
+}
+// 一覧を {families:[{label, groups:[{main, variants, tier}]}]} に整理
+function organize(p, raw) {
+  const f = raw ? '' : $('#filter').value.trim().toLowerCase();
+  const list = (state.models[p] || []).filter(m => ((!raw && $('#showAll').checked) || isChat(m)) &&
+    (!f || m.id.toLowerCase().includes(f) || (m.name || '').toLowerCase().includes(f)));
+  const gens = new Map();
+  for (const m of list) {
+    const g = genOf(p, m);
+    if (!gens.has(g.key)) gens.set(g.key, {...g, lines: new Map()});
+    const G = gens.get(g.key), ln = lineOf(m);
+    if (!G.lines.has(ln)) G.lines.set(ln, []);
+    G.lines.get(ln).push(m);
+  }
+  const families = [...gens.values()].map(G => {
+    const groups = [...G.lines.values()].map(ms => {
+      ms.sort((a, b) => (verOf(p, b.id) - verOf(p, a.id)) ||
+        (Number(VARIANT_RE.test(a.id)) - Number(VARIANT_RE.test(b.id))) ||
+        ((b.created || 0) - (a.created || 0)) || a.id.length - b.id.length);
+      return {main: ms[0], variants: ms.slice(1), tier: G.key.startsWith('zz') ? null : tierOf(p, ms[0].id)};
+    });
+    groups.sort((a, b) => ((a.tier ?? 9) - (b.tier ?? 9)) || (verOf(p, b.main.id) - verOf(p, a.main.id)) || a.main.id.localeCompare(b.main.id));
+    return {key: G.key, label: G.label, rank: G.rank, groups};
+  });
+  families.sort((a, b) => b.rank - a.rank);
+  return {families, total: list.length};
+}
+
+// ---------- 単価（USD / 100万トークン、[入力, 出力]）2026年11月時点の公式価格表より ----------
+// 出典: developers.openai.com/api/docs/pricing ・ docs.anthropic.com/en/docs/about-claude/pricing ・ ai.google.dev/gemini-api/docs/pricing
+// promo: キャンペーン価格の終了日（以降は値上がり）
+const PRICES = {
+  'gpt-6-astra': [10, 50], 'gpt-6.1-sol': [2, 10], 'gpt-6-sol': [2, 10], 'gpt-6.1-terra': [1, 5], 'gpt-6-luna': [0.1, 0.5],
+  'gpt-5.6-sol': [4, 20, '11/30まで'], 'gpt-5.6-terra': [2, 12], 'gpt-5.6-luna': [0.2, 1.2],
+  'gpt-5.5-pro': [30, 180], 'gpt-5.5': [5, 30], 'gpt-5.4-pro': [30, 180], 'gpt-5.4': [2.5, 15], 'gpt-5.4-mini': [0.75, 4.5], 'gpt-5.4-nano': [0.2, 1.25],
+  'gpt-5.2-pro': [21, 168], 'gpt-5.2': [1.75, 14], 'gpt-5.1': [1.25, 10], 'gpt-5-pro': [15, 120], 'gpt-5': [1.25, 10], 'gpt-5-mini': [0.25, 2], 'gpt-5-nano': [0.05, 0.4],
+  'gpt-4.1': [2, 8], 'gpt-4.1-mini': [0.4, 1.6], 'gpt-4o': [2.5, 10], 'gpt-4o-mini': [0.15, 0.6], 'o3': [2, 8],
+  'claude-fable-5-2': [8, 40], 'claude-mythos-5-2': [8, 40], 'claude-fable-5-1': [10, 50], 'claude-fable-5': [10, 50],
+  'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-sonnet-5-5': [2, 10], 'claude-sonnet-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5],
+  'claude-opus-4-8': [5, 25], 'claude-opus-4-7': [5, 25], 'claude-opus-4-6': [5, 25], 'claude-opus-4-5': [5, 25], 'claude-opus-4-1': [15, 75], 'claude-opus-4': [15, 75],
+  'claude-sonnet-4-6': [3, 15], 'claude-sonnet-4-5': [3, 15], 'claude-sonnet-4': [3, 15], 'claude-haiku-4-5': [1, 5],
+  'gemini-4-carbon': [2, 10, '11/30まで（12/1から $4 / $20）'], 'gemini-4-argon': [2, 10, '11/30まで（12/1から $4 / $20）'], 'gemini-4-hydrogen': [1.5, 7.5],
+  'gemini-3.8-flash': [0.75, 3.75, '12/31まで（1/1から $1.5 / $7.5）'], 'gemini-3.6-flash': [0.75, 3.75, '12/31まで（1/1から $1.5 / $7.5）'],
+  'gemini-3.5-flash-lite': [0.3, 2.5], 'gemini-3.1-pro': [2, 12], 'gemini-3.1-flash-lite': [0.25, 1.5], 'gemini-3-flash': [0.5, 3],
+  'gemini-2.5-pro': [1.25, 10], 'gemini-2.5-flash': [0.3, 2.5], 'gemini-2.5-flash-lite': [0.1, 0.4],
+  'gemini-omni-1.2-flash': [1.5, 9], 'gemini-omni-1.1-flash': [1.5, 9],
+  // xAI（docs.x.ai/developers/pricing）・Mistral（docs.mistral.ai/inference/pricing）
+  'grok-4.7': [2, 6], 'grok-4.6': [2, 6], 'grok-4.5': [2, 6], 'grok-4.3': [1.25, 2.5],
+  'grok-4.20-0309-reasoning': [1.25, 2.5], 'grok-4.20-0309-non-reasoning': [1.25, 2.5], 'grok-4.20-multi-agent-0309': [1.25, 2.5], 'grok-build-0.1': [1, 2],
+  'mistral-large-2610': [0.7, 2.1], 'mistral-large-latest': [0.7, 2.1], 'mistral-large-2512': [0.5, 1.5], 'mistral-medium-3-5': [1.5, 7.5],
+  'mistral-small-2603': [0.15, 0.6], 'mistral-small-latest': [0.15, 0.6], 'ministral-14b-2512': [0.2, 0.2], 'ministral-8b-2512': [0.15, 0.15], 'ministral-3b-2512': [0.1, 0.1],
+  'codestral-2508': [0.3, 0.9],
+};
+// DeepSeek は時間帯で単価が変わる（api-docs.deepseek.com/quick_start/pricing。平日 01-04時・06-10時 UTC がピーク）
+const DS_PRICES = {'deepseek-flash': {peak: [0.3, 1.2], off: [0.15, 0.6]}, 'deepseek-v4-pro': {peak: [1.32, 3.96], off: [0.66, 1.98]}};
+function isPeak(t) { const d = new Date(t || Date.now()), w = d.getUTCDay(), h = d.getUTCHours(); return w >= 1 && w <= 5 && ((h >= 1 && h < 4) || (h >= 6 && h < 10)); }
+function priceOf(id, at) {
+  const ds = DS_PRICES[id] || DS_PRICES[baseOf(id)];
+  if (ds) return [...(isPeak(at) ? ds.peak : ds.off), null, isPeak(at) ? 'ピーク時間帯の単価' : '割引時間帯の単価（ピーク時は約2倍）'];
+  return PRICES[id] || PRICES[baseOf(id)] || null;
+}
+function usd(n) { return '$' + (n >= 10 ? n.toFixed(0) : n >= 1 ? +n.toFixed(2) : +n.toFixed(3)); }
+function priceHtml(id) {
+  const pr = priceOf(id);
+  if (!pr) return '<span class="price muted" title="公式価格表に記載なし">価格不明</span>';
+  const t = `入力 ${usd(pr[0])} / 出力 ${usd(pr[1])}（100万トークンあたり）` + (pr[2] ? `・キャンペーン価格 ${pr[2]}` : '') + (pr[3] ? `・${pr[3]}` : '');
+  return `<span class="price${pr[2] ? ' promo' : ''}" title="${esc(t)}">${usd(pr[0])} / ${usd(pr[1])}${pr[2] ? '*' : ''}</span>`;
+}
+function costOf(id, u, at) {
+  const pr = priceOf(id, at);
+  if (!pr || !u || (u.in == null && u.out == null)) return null;
+  return ((u.in || 0) * pr[0] + (u.out || 0) * pr[1]) / 1e6 * (u.disc || 1);   // バッチは割引率を掛ける
+}
+
+function chip(p, m, label, tier, extra) {
+  const k = p + ':' + m.id;
+  const lab = document.createElement('label');
+  lab.className = 'chip' + (selected.has(k) ? ' on' : '') + (extra ? ' sub' : '');
+  lab.title = m.id;
+  lab.dataset.testid = 'chip-model-' + k.replace(/[^a-z0-9]+/gi, '-');
+  const badge = tier == null ? '' : `<span class="tier t${tier}">${TIER_NAMES[tier]}</span>`;
+  const flag = (/preview|exp/i.test(m.id) ? '<span class="tag">プレビュー</span>' : '') +
+    (/-chat(-|$)/i.test(m.id) ? '<span class="tag">ChatGPT版</span>' : '');
+  lab.innerHTML = `<input type="checkbox" ${selected.has(k) ? 'checked' : ''}>${badge}<span class="nm">${esc(label)}</span>${flag}${priceHtml(m.id)}`;
+  lab.querySelector('input').onchange = e => {
+    e.target.checked ? selected.add(k) : selected.delete(k);
+    lab.classList.toggle('on', e.target.checked); saveSel(); renderSelected();
+  };
+  return lab;
+}
+
+function renderFamily(p, F) {
+  const box = document.createElement('div'); box.className = 'fam';
+  box.innerHTML = `<div class="famh">${esc(F.label)}</div><div class="famb"></div>`;
+  const body = box.querySelector('.famb');
+  for (const g of F.groups) {
+    const row = document.createElement('div'); row.className = 'grow';
+    row.appendChild(chip(p, g.main, prettyName(p, g.main), g.tier));
+    if (g.variants.length) {
+      const d = document.createElement('details'); d.className = 'vars';
+      const nSel = g.variants.filter(v => selected.has(p + ':' + v.id)).length;
+      d.innerHTML = `<summary>他の版 ${g.variants.length}${nSel ? `（${nSel}選択中）` : ''}</summary><div class="varb"></div>`;
+      if (nSel) d.open = true;
+      g.variants.forEach(v => d.querySelector('.varb').appendChild(chip(p, v, prettyName(p, v) === v.id ? v.id : `${prettyName(p, v)}（${v.id}）`, null, true)));
+      row.appendChild(d);
+    }
+    body.appendChild(row);
+  }
+  return box;
+}
+
+const SHOW_FAMILIES = 2;
+function renderModels() {
+  const wrap = $('#modelLists'); wrap.innerHTML = '';
+  for (const p of PROVIDERS) {
+    const note = state.notes[p] || '';
+    const {families, total} = organize(p);
+    const col = document.createElement('section'); col.className = 'prov';
+    const nSel = [...selected].filter(k => k.startsWith(p + ':')).length;
+    col.innerHTML = `<h3>${LABEL[p]}<span class="muted">${total ? `${total}件${nSel ? ` ・ ${nSel}選択中` : ''}` : ''}</span></h3>
+      ${note ? `<p class="${note.startsWith('取得失敗') ? 'err' : 'muted'} pnote" data-testid="status-models-${p}">${esc(note)}</p>` : ''}`;
+    if (!note && !total) col.insertAdjacentHTML('beforeend', '<p class="muted pnote">該当するモデルはありません</p>');
+    const main = families.filter(F => !F.key.startsWith('zz'));
+    const rest = families.filter(F => F.key.startsWith('zz'));
+    const f = $('#filter').value.trim();
+    main.slice(0, f ? 99 : SHOW_FAMILIES).forEach(F => col.appendChild(renderFamily(p, F)));
+    const older = (f ? [] : main.slice(SHOW_FAMILIES)).concat(rest);
+    if (older.length) {
+      const d = document.createElement('details'); d.className = 'older';
+      const oSel = older.some(F => F.groups.some(g => [g.main, ...g.variants].some(m => selected.has(p + ':' + m.id))));
+      d.innerHTML = `<summary>以前のシリーズ・その他（${older.length}）</summary>`;
+      if (oSel) d.open = true;
+      older.forEach(F => d.appendChild(renderFamily(p, F)));
+      col.appendChild(d);
+    }
+    wrap.appendChild(col);
+  }
+  renderSelected();
+  updateInfo();
+}
+
+function renderSelected() {
+  renderPresets();
+  const box = $('#selectedBar');
+  if (!selected.size) { box.innerHTML = '<span class="muted">まだ選ばれていません。下の一覧から選ぶか、上の「まとめて選ぶ」を使ってください。</span>'; return; }
+  box.innerHTML = '<span class="muted sl">選択中</span>';
+  for (const k of selected) {
+    const i = k.indexOf(':'), p = k.slice(0, i), id = k.slice(i + 1);
+    const b = document.createElement('button'); b.className = 'pick';
+    b.dataset.testid = 'button-unselect-' + k.replace(/[^a-z0-9]+/gi, '-');
+    const m = (state.models[p] || []).find(x => x.id === id);
+    const nm = m ? prettyName(p, m) : id;
+    b.title = id;
+    const pre = nm.toLowerCase().startsWith((LABEL[p] || p).toLowerCase()) ? '' : `<span class="muted">${LABEL[p] || p}</span> `;
+    b.innerHTML = `${pre}${esc(nm)} <span aria-hidden="true">×</span>`;
+    b.setAttribute('aria-label', `${id} を選択から外す`);
+    b.onclick = () => { selected.delete(k); saveSel(); renderModels(); };
+    box.appendChild(b);
+  }
+  updateInfo();
+}
+let selTimer;
+function saveSel(keepSet) {
+  // 手で選び直したら「セットに自動で追従」は解除する
+  if (!keepSet && jcfg.modelSet) { jcfg.modelSet = null; saveJcfg(); }
+  updateInfo();
+  clearTimeout(selTimer);
+  selTimer = setTimeout(() => api('/api/selected', {method: 'POST', body: JSON.stringify({selected: [...selected]})}).catch(() => {}), 300);
+}
+
+// 新しいモデル一覧を反映する。消えたモデルは選択から外し、セットで選んでいた場合は新しい一覧のセットに入れ替える
+function applyModels(models, notes, at) {
+  const before = new Set(PROVIDERS.flatMap(p => (state.models[p] || []).map(m => p + ':' + m.id)));
+  state.models = Object.assign(Object.fromEntries(PROVIDERS.map(p => [p, []])), models || {});
+  state.notes = notes || state.notes; if (at) state.modelsAt = at;
+  const exists = new Set(PROVIDERS.flatMap(p => state.models[p].map(m => p + ':' + m.id)));
+  if (PROVIDERS.some(p => state.models[p].length)) {
+    for (const k of [...selected]) if (!exists.has(k)) selected.delete(k);
+    jcfg.judges = jcfg.judges.filter(k => exists.has(k));
+    for (const f of ['analyst', 'synth']) if (jcfg[f] && !exists.has(jcfg[f])) jcfg[f] = '';
+  }
+  followPresets();
+  saveSel(true); saveJcfg(); renderModels();
+  const jBusy = $('#jStop') && !$('#jStop').disabled;
+  if (currentRun && !$('#judge').hidden && !jBusy) renderJudge();
+  return [...exists].filter(k => !before.has(k)).length;
+}
+// 選び方がセットのままか（古い一覧や、キーを追加する前のセットも含めて判定）
+function matchPreset(keys) {
+  if (!keys.length) return null;
+  const provs = new Set(keys.map(k => k.split(':')[0]));
+  for (const kind of ['flagship', 'balance', 'cheap']) {
+    const pk = presetKeys(kind).filter(k => provs.has(k.split(':')[0]));
+    if (pk.length === keys.length && keys.every(k => pk.includes(k))) return kind;
+  }
+  return null;
+}
+// 違いの分析・統合回答に使うモデルの既定：Claudeの最上位モデル（Claudeのキーがなければ、他社の最上位）
+function defaultTopModel() { const ks = presetKeys('flagship'); return ks.find(k => k.startsWith('anthropic:')) || ks[0] || ''; }
+// 既定を切り替えたとき（topDefault: 2）に一度だけ、以前の自動の既定のまま（または未設定）の分析・統合のモデルを新しい既定にする。自分で選び直してあるモデルは変えない
+function migrateTopDefault() {
+  if (jcfg.topDefault === 2 || !PROVIDERS.some(p => (state.models[p] || []).length)) return;
+  const d = defaultTopModel(); if (!d) return;
+  if (!jcfg.analyst || jcfg.analyst === (presetKeys('balance')[0] || '')) jcfg.analyst = d;
+  if (!jcfg.synth || jcfg.synth === (presetKeys('flagship')[0] || '')) jcfg.synth = d;
+  jcfg.topDefault = 2;
+}
+function followPresets() {
+  migrateTopDefault();
+  // 初回だけ：今の選び方がセットそのものなら、以後は自動で追従する
+  if (jcfg.modelSet === undefined) jcfg.modelSet = matchPreset([...selected]);
+  if (jcfg.judgeSet === undefined) jcfg.judgeSet = matchPreset(jcfg.judges);
+  if (jcfg.modelSet) {
+    const k = presetKeys(jcfg.modelSet);
+    if (k.length) { selected.clear(); k.forEach(x => selected.add(x)); }
+  }
+  if (jcfg.judgeSet) {
+    const k = presetKeys(jcfg.judgeSet);
+    if (k.length) jcfg.judges = k;
+  }
+}
+async function refreshModels() {
+  $('#keyStatus').innerHTML = '<span class="spin"></span> モデル一覧を取得中…';
+  try {
+    const r = await api('/api/models/refresh', {method: 'POST'});
+    const added = applyModels(r.models, r.notes, r.models_at);
+    const n = PROVIDERS.reduce((a, p) => a + state.models[p].length, 0);
+    $('#keyStatus').textContent = `${n}件のモデルを取得しました` + (added && added < n ? `（新しく${added}件）` : '');
+  } catch (e) { $('#keyStatus').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+// 一覧は数時間ごとに自動更新される。画面に戻ったときや一定時間ごとに取り込む
+async function syncModels() {
+  try {
+    const s = await api('/api/settings');
+    if (!s.models_at || s.models_at === state.modelsAt) return;
+    state.keys = s.keys; renderKeys();
+    const added = applyModels(s.models, s.notes, s.models_at);
+    if (added) $('#keyStatus').textContent = `モデル一覧を自動更新しました（新しく${added}件）`;
+  } catch (e) { /* 次回に再試行 */ }
+}
+setInterval(syncModels, 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncModels(); });
+window.addEventListener('kurabe-models', () => syncModels());
+
+$('#saveKeys').onclick = async () => {
+  const body = {};
+  for (const p of PROVIDERS) { const v = $('#k_' + p).value.trim(); if (v) body[p] = v; }
+  try {
+    if (Object.keys(body).length) {
+      const r = await api('/api/keys', {method: 'POST', body: JSON.stringify(body)});
+      state.keys = r.keys; renderKeys();
+    }
+    await refreshModels();
+  } catch (e) { $('#keyStatus').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+document.querySelectorAll('[data-clear]').forEach(b => b.onclick = async () => {
+  const p = b.dataset.clear;
+  const r = await api('/api/keys', {method: 'POST', body: JSON.stringify({[p]: ''})});
+  state.keys = r.keys; renderKeys();
+  await refreshModels();
+  $('#keyStatus').textContent = `${LABEL[p]}のキーを削除しました`;
+});
+$('#refresh').onclick = refreshModels;
+$('#filter').oninput = renderModels;
+$('#showAll').onchange = renderModels;
+$('#pickNone').onclick = () => { selected.clear(); saveSel(); renderModels(); };
+// ---------- まとめて選ぶ（各社1モデルずつ） ----------
+const PRESETS = {
+  flagship: '各社の最新世代で最上位のモデル',
+  cheap: '各社で単価がいちばん安いモデル（入力 + 出力×3 で比較）',
+  balance: '各社の最新世代で、性能と価格のバランスがよい中位モデル',
+};
+const isStable = g => !/preview|exp/i.test(g.main.id);
+const HEAVY_MODEL = /multi-agent|deep-research/i;
+function presetPick(p, kind) {
+  const fams = organize(p, true).families.filter(F => !F.key.startsWith('zz'));
+  const latest = fams.find(F => F.rank >= 0) || fams[0];
+  if (!latest) return null;
+  const pref = gs => { const st = gs.filter(isStable); return st.length ? st : gs; };
+  if (kind === 'cheap') {
+    const blend = g => { const pr = priceOf(g.main.id); return pr ? pr[0] + pr[1] * 3 : Infinity; };
+    // 複数エージェント型は単価が同じでもトークン消費が何倍にもなるため、最安の候補から外す。単価が同じなら下位の区分（より軽いモデル）を選ぶ
+    const all = pref(fams.flatMap(F => F.groups)).filter(g => blend(g) < Infinity && !CODE_MODEL.test(g.main.id) && !HEAVY_MODEL.test(g.main.id));
+    if (all.length) return all.reduce((a, b) => blend(b) < blend(a) || (blend(b) === blend(a) && (b.tier ?? -1) > (a.tier ?? -1)) ? b : a).main.id;
+    const r = pref(latest.groups.filter(g => g.tier != null)); return r.length ? r[r.length - 1].main.id : null;
+  }
+  const ranked = pref(latest.groups.filter(g => g.tier != null && !CODE_MODEL.test(g.main.id)));
+  if (!ranked.length) return latest.groups[0].main.id;
+  if (kind === 'flagship') return ranked[0].main.id;
+  const mid = ranked.find(g => g.tier === 2) || ranked.find(g => g.tier === 1) || ranked[Math.floor(ranked.length / 2)];
+  return mid.main.id;
+}
+function presetKeys(kind) {
+  return PROVIDERS.filter(p => (state.models[p] || []).length).map(p => { const id = presetPick(p, kind); return id && p + ':' + id; }).filter(Boolean);
+}
+function renderPresets() {
+  let active = null;
+  for (const b of document.querySelectorAll('[data-preset]')) {
+    const keys = presetKeys(b.dataset.preset);
+    const on = keys.length > 0 && keys.length === selected.size && keys.every(k => selected.has(k));
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    b.disabled = !keys.length;
+    b.title = PRESETS[b.dataset.preset] + '\n' + keys.map(k => k.split(':')[1]).join(' / ');
+    if (on) active = b.dataset.preset;
+  }
+  $('#setupInfo').textContent = selected.size ? (active ? `${MODEL_SET_NAMES[active]}・${selected.size}モデル` : `${selected.size}モデル`) : '';
+}
+document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => {
+  const keys = presetKeys(b.dataset.preset); if (!keys.length) return;
+  selected.clear(); keys.forEach(k => selected.add(k)); saveSel(true); renderModels();
+  jcfg.modelSet = b.dataset.preset; saveJcfg();
+  // モデルのセットに合わせて詳細設定も切り替える（あとから個別に変更可）
+  const adv = MODEL_TO_ADV[b.dataset.preset];
+  if (adv) {
+    opts = JSON.parse(JSON.stringify(ADV_PRESETS[adv].v));
+    renderAdv(); saveOpts();
+    linkedAdv = adv;
+    $('#presetLink').textContent = `詳細設定も「${ADV_NAMES[adv]}」に合わせました。変えたい場合は下の詳細設定から変更できます。`;
+  }
+});
+const MODEL_TO_ADV = {flagship: 'best', balance: 'default', cheap: 'cheap'};
+const MODEL_SET_NAMES = {flagship: 'フラッグシップセット', balance: 'バランスセット', cheap: '最安セット'};
+const PRESET_LINK_DEFAULT = 'セットを選ぶと詳細設定も連動します（最新フラッグシップ→最高品質、バランス→既定、最安値→最安値）。あとから個別に変更できます。セットで選んだままなら、新しいモデルの公開やキーの追加にも自動で追従します。';
+let linkedAdv = null;
+const ADV_NAMES = {best: '最高品質', default: '既定', cheap: '最安値'};
+
+// ---------- 詳細設定 ----------
+// type: sel=選択 / num=数値 / txt=文字 / area=複数行 / chk=チェック。値が空なら送らない
+const ADV = {
+  common: {title: '共通（全社）', fields: [
+    {k: 'system', type: 'area', label: '共通の指示（システムプロンプト）', hint: '例: 日本語で、結論から簡潔に答えてください。'},
+    {k: 'maxOut', type: 'num', label: '最大出力トークン', hint: '空欄＝無制限（モデルの最大値）', min: 1},
+    {k: 'temperature', type: 'num', label: '温度（ランダムさ）', hint: '0〜2。空欄＝既定。思考型モデルの多くは非対応（自動で外します）', min: 0, max: 2, step: 0.1},
+    {k: 'top_p', type: 'num', label: 'top_p', hint: '0〜1。通常は温度とどちらか一方だけ', min: 0, max: 1, step: 0.05},
+    {k: 'loc_country', type: 'txt', label: '検索の地域：国コード', hint: '例: JP（OpenAI・Claudeの検索に反映）', ph: 'JP'},
+    {k: 'loc_city', type: 'txt', label: '検索の地域：都市', hint: '例: Tokyo / Minato', ph: 'Tokyo'},
+    {k: 'domains', type: 'txt', label: '検索するサイトを限定', hint: 'カンマ区切り（OpenAI・Claude）。例: city.minato.tokyo.jp, jalan.net'},
+    {k: 'blocked', type: 'txt', label: '検索から除外するサイト', hint: 'カンマ区切り（Claudeのみ。限定と同時には使えません）'},
+  ]},
+  openai: {title: 'OpenAI', fields: [
+    {k: 'effort', type: 'sel', label: '思考の深さ（reasoning effort）', hint: '深いほど賢く遅く高い。「なし」は思考しない', opts: [['', '既定（多くは medium）'], ['none', 'なし（思考しない）'], ['minimal', '最小'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '特高'], ['max', '最大']]},
+    {k: 'summary', type: 'sel', label: '思考の要約を表示', hint: '思考の過程の要約を回答と別に表示', opts: [['', '表示しない'], ['auto', '自動'], ['concise', '簡潔'], ['detailed', '詳細']]},
+    {k: 'verbosity', type: 'sel', label: '回答の詳しさ（verbosity）', opts: [['', '既定'], ['low', '短め'], ['medium', '普通'], ['high', '詳しく']]},
+    {k: 'ctx', type: 'sel', label: '検索で読む情報量', hint: 'search_context_size', opts: [['', '既定（中）'], ['low', '少なめ（安い・速い）'], ['medium', '中'], ['high', '多め']]},
+    {k: 'retBudget', type: 'sel', label: '検索結果の受け取り量', hint: 'return_token_budget（GPT-5以降の思考型）', opts: [['', '既定'], ['unlimited', '無制限']]},
+    {k: 'maxTools', type: 'num', label: 'ツール呼び出しの上限回数', hint: '検索回数の上限として使えます。空欄＝制限なし', min: 1},
+    {k: 'tier', type: 'sel', label: '処理の優先度（service tier）', hint: 'flex は安いが遅い（新しいモデルでは使えず、自動で外します）、priority は速いが高い', opts: [['', '既定'], ['flex', 'flex（安い・遅い）'], ['priority', 'priority（速い・高い）']]},
+  ]},
+  anthropic: {title: 'Claude', fields: [
+    {k: 'thinking', type: 'sel', label: '思考モード', hint: '4.7以降は「自動」か「オフ」。予算指定は4.6以前向け', opts: [['', '既定（モデル任せ）'], ['adaptive', '自動（必要なだけ考える）'], ['enabled', '予算を指定して考える'], ['disabled', 'オフ（考えない）']]},
+    {k: 'budget', type: 'num', label: '思考の予算トークン', hint: '「予算を指定」のときだけ。1024以上', min: 1024, step: 1024, ph: '10000'},
+    {k: 'display', type: 'sel', label: '思考の表示', hint: '思考モードを指定したときに有効', opts: [['', '既定'], ['summarized', '要約を表示'], ['omitted', '表示しない']]},
+    {k: 'effort', type: 'sel', label: '努力レベル（effort）', hint: '高いほど丁寧で遅い。既定は high', opts: [['', '既定（high）'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '特高'], ['max', '最大']]},
+    {k: 'maxUses', type: 'num', label: 'Web検索の回数上限', hint: '1回の回答での検索回数。空欄＝制限なし', min: 1},
+    {k: 'top_k', type: 'num', label: 'top_k', hint: '上位k個の候補からだけ選ぶ', min: 1},
+    {k: 'tier', type: 'sel', label: '処理の優先度（service tier）', opts: [['', '既定'], ['auto', 'auto'], ['standard_only', 'standard_only']]},
+  ]},
+  gemini: {title: 'Gemini', fields: [
+    {k: 'level', type: 'sel', label: '思考レベル（Gemini 3以降）', hint: '2.5系では使えません（自動で外します）', opts: [['', '既定'], ['MINIMAL', '最小'], ['LOW', '低'], ['MEDIUM', '中'], ['HIGH', '高'], ['XHIGH', '特高（4 Hydrogenなど）']]},
+    {k: 'budget', type: 'num', label: '思考の予算トークン（2.5系）', hint: '-1＝自動、0＝思考オフ（Flash系）。空欄＝既定', min: -1},
+    {k: 'include', type: 'chk', label: '思考の要約を表示'},
+    {k: 'urlContext', type: 'chk', label: 'URLの中身を読む（URL context）', hint: 'プロンプト内のURLを開いて読む'},
+    {k: 'codeExec', type: 'chk', label: 'コード実行を許可', hint: '計算や表の集計などでPythonを実行'},
+    {k: 'top_k', type: 'num', label: 'top_k', hint: '3.6以降は無視されます', min: 1},
+    {k: 'seed', type: 'num', label: 'シード（再現性）', hint: '同じ値なら近い回答になりやすい'},
+    {k: 'tier', type: 'sel', label: '処理の優先度（Flex）', hint: 'flex は料金が約半額。そのかわり混雑時は1〜15分ほど待つことがあります', opts: [['', '既定'], ['flex', 'flex（約半額・遅い）']]},
+    {k: 'drAgent', type: 'sel', label: 'ディープリサーチのエージェント', hint: 'ディープリサーチをオンにしたときだけ使います', opts: [['', '標準（目安 $1〜3/回）'], ['max', 'Max（より網羅的・目安 $3〜7/回）']]},
+  ]},
+  xai: {title: 'Grok（xAI）', fields: [
