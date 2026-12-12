@@ -679,6 +679,7 @@ function makeCard(item) {
     <footer><span class="muted meta"></span><span>
       <button class="link wide" data-testid="button-expand-${idx}">拡大</button>
       <button class="link copy" data-testid="button-copy-${idx}">コピー</button>
+      <button class="link mddl" data-testid="button-md-${idx}">MD保存</button>
       <button class="link retry" data-testid="button-retry-${idx}">再実行</button></span></footer>`;
   item.card = c;
   EL.set(item, {body: c.querySelector('.u0'), meta: c.querySelector('.meta')});
@@ -706,6 +707,49 @@ function makeCard(item) {
   },[]);
   return c;
 }
+// ---------- MD保存（各AIの回答を、Markdownファイルでダウンロードする） ----------
+function mdxStamp(d) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function mdxName(item, run) {
+  const base = `${item.provider}_${item.model}${item.rep ? `_${item.rep}` : ''}`.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80) || 'answer';
+  return `${base}_${mdxStamp(new Date((run && run.at) || Date.now()))}.md`;
+}
+const mdxQuote = s => String(s == null ? '' : s).replace(/\r\n?/g, '\n').split('\n').map(l => '> ' + l).join('\n');
+function mdxBuild(item, run) {
+  const when = new Date((run && run.at) || Date.now());
+  const L = [`# ${LABEL[item.provider] || item.provider} ${item.model}${item.rep ? ` #${item.rep}` : ''}`, '', `- 日時: ${when.toLocaleString('ja-JP')}`, '', '## 質問', '', mdxQuote(run && run.prompt), ''];
+  turnsOf(item).forEach((u, i) => {
+    if (i) L.push(u.kind === 'debate' ? `## 討論: ${u.label || ''}` : '## 続けての質問', '', mdxQuote(u.prompt || u.sent || ''), '');
+    L.push(i ? '### 回答' : '## 回答', '');
+    const meta = metaParts(u, item);
+    if (meta) L.push(`_${meta}_`, '');
+    if (u.text && u.text.trim()) L.push(u.text.trim(), '');
+    if (u.error) L.push(`> **エラー**: ${String(u.error).replace(/\s+/g, ' ')}`, '');
+    if (u.notes && u.notes.length) L.push(...u.notes.map(n => `> ${String(n).replace(/\s+/g, ' ')}`), '');
+    const srcs = (u.sources || []).filter(s => s && /^https?:\/\//i.test(s.url || ''));
+    if (srcs.length) L.push('### 参考にしたページ', '', ...srcs.map(s => `- [${String(s.title || s.url).replace(/[\[\]\n]/g, ' ')}](${s.url})`), '');
+  });
+  return L.join('\n').trim() + '\n';
+}
+function mdxDownload(name, text) {
+  const url = URL.createObjectURL(new Blob([text], {type: 'text/markdown;charset=utf-8'}));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; a.style.display = 'none';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('.mddl') : null;
+  if (!b) return;
+  const card = b.closest('article.card'), st = $('#status');
+  const item = currentRun && (currentRun.items || []).find(x => x.card === card);
+  if (!item || !turnsOf(item).some(u => (u.text && u.text.trim()) || u.error)) { if (st) st.textContent = '保存できる回答がまだありません'; return; }
+  const name = mdxName(item, currentRun);
+  mdxDownload(name, mdxBuild(item, currentRun));
+  if (st) st.textContent = `Markdownで保存しました: ${name}`;
+});
 // ---------- エラーをコピー（このチャットに貼って、直してもらうため） ----------
 // APIキーは含めない。キーに見える文字列は *** に置き換える
 const KD_ERRORS = [];

@@ -1,6 +1,6 @@
 {
-  "source_commit": "4856bb1e7cca9f10ff9f1013f950d3870314cc58",
-  "status": "complete",
+  "source_commit": "678529c115f263a1f7a44f43ad51766f9e1b6346",
+  "status": "tests_passed_publication_pending",
   "suites": {
     "stream-recovery": {
       "passed": 9,
@@ -22,34 +22,7 @@
     }
   },
   "publication": {
-    "status": "matches_checkout",
-    "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
-    "files": [
-      {
-        "path": "index.html",
-        "matches_checkout": true,
-        "remote_sha256": "871fe7dab679b75778b177b19edec2d87ae40f829f7f6347d6f5723f64bbf9f7",
-        "checkout_sha256": "871fe7dab679b75778b177b19edec2d87ae40f829f7f6347d6f5723f64bbf9f7"
-      },
-      {
-        "path": "app.js",
-        "matches_checkout": true,
-        "remote_sha256": "94ba084f4df05d427b2e8351acab2617c7b2d25736079441c4e34ba800d51076",
-        "checkout_sha256": "94ba084f4df05d427b2e8351acab2617c7b2d25736079441c4e34ba800d51076"
-      },
-      {
-        "path": "backend.js",
-        "matches_checkout": true,
-        "remote_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
-        "checkout_sha256": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8"
-      },
-      {
-        "path": "builder.html",
-        "matches_checkout": true,
-        "remote_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
-        "checkout_sha256": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-      }
-    ]
+    "status": "not_attempted"
   },
   "limitations": [
     "Synthetic provider responses, not paid API testing",
@@ -57,6 +30,11 @@
     "Browser suite blocks CDN scripts and tests the fallback renderer"
   ],
   "extra_regressions": {
+    "md-download": {
+      "passed": 5,
+      "failed": 0,
+      "expected": 5
+    },
     "error-copy": {
       "passed": 8,
       "failed": 0,
@@ -118,6 +96,22 @@
       "expected": 7
     }
   },
+  "md_download": {
+    "chromium": {
+      "file_name_ok": true,
+      "question_in_file": true,
+      "answer_in_file": true,
+      "no_key": true,
+      "question_sent": 1
+    },
+    "webkit": {
+      "file_name_ok": true,
+      "question_in_file": true,
+      "answer_in_file": true,
+      "no_key": true,
+      "question_sent": 1
+    }
+  },
   "bg_close": {
     "chromium": {
       "question_sent": 1,
@@ -140,7 +134,7 @@
       "other_tab_wait_ms": {
         "batch_send": 2,
         "batch_cancel": 1,
-        "model_refresh": 2,
+        "model_refresh": 1,
         "sync": 2
       },
       "no_self_wait": true,
@@ -175,14 +169,14 @@
   "lock_wait": {
     "chromium": {
       "provider_delay_ms": 3000,
-      "other_tab_wait_ms": 2,
+      "other_tab_wait_ms": 1,
       "batch_check_ms": 3410,
       "status_saved": true
     },
     "webkit": {
       "provider_delay_ms": 3000,
-      "other_tab_wait_ms": 3,
-      "batch_check_ms": 3429,
+      "other_tab_wait_ms": 2,
+      "batch_check_ms": 3410,
       "status_saved": true
     }
   },
@@ -272,19 +266,11 @@
       ]
     }
   },
-  "additional_candidate": "A copy-error button on every answer card and a copy-diagnostics button, so errors can be pasted into the chat",
+  "additional_candidate": "A Markdown download button on every answer card",
   "candidate_files_sha256": {
-    "index.html": "871fe7dab679b75778b177b19edec2d87ae40f829f7f6347d6f5723f64bbf9f7",
-    "app.js": "94ba084f4df05d427b2e8351acab2617c7b2d25736079441c4e34ba800d51076",
+    "index.html": "c54974693c4815bf852261903e825f1ab350a522ef7db8bb82a153dde30ce509",
+    "app.js": "c3d9de527ddf45d1a0df56182eb8796c8c23468fc5ebc28d8a5c2e1959e69f2b",
     "backend.js": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a"
-  },
-  "validated_commit": "809d488369d07bfeb184113a4335189d56559218",
-  "pages_configuration": {
-    "build_type": "legacy",
-    "source": {
-      "branch": "main",
-      "path": "/"
-    }
   }
 }
