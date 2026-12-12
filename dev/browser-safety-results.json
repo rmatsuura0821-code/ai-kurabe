@@ -1,10 +1,10 @@
 {
   "suite": "browser-safety",
-  "source_commit": "9ba3bed72bd244f01e436b2025a2a31866188352",
+  "source_commit": "3dfb3f819c69f358151b520c70306bac14b4662e",
   "playwright": "1.51.0",
   "files_sha256": {
-    "index.html": "ffef4b1dbdffbced5ff5d85df8b22502594d3cd3c1750b7e3414743bd8986640",
-    "app.js": "c36ab6f9af0b3baed37bc5f4402747b2ac509e45bf1708a3ff0736818987d4d6",
+    "index.html": "4565cefa9b7b6b08f6bec92403649d8a5a606a1152d75076e479da8afc0b0b2d",
+    "app.js": "b0d25b00f3b0cb2978d9d429cace728f683779a4128b1d25651b0fdcf85f5cdb",
     "backend.js": "fa2e24e28c450c852511f13566f603c988c8742487f37fd0d20553d637d2f9a8",
     "builder.html": "90a9c36c96c806f478a37d2ccc039b27cd89a4e31192b7ac0e8d95d7a7c53b7a",
     "extras.js": "9e0338f87efb8095d2cf82ee6335fb0f65b47b9880c9737f9bf67d4bc99859f3"
@@ -292,20 +292,20 @@
     "Public Pages probe does not deploy or change the live site"
   ],
   "public_probe": {
-    "status": "not_current_or_unavailable",
+    "status": "matches_checkout",
     "url": "https://rmatsuura0821-code.github.io/ai-kurabe/",
     "files": [
       {
         "path": "index.html",
-        "matches_checkout": false,
+        "matches_checkout": true,
         "remote_sha256": "4565cefa9b7b6b08f6bec92403649d8a5a606a1152d75076e479da8afc0b0b2d",
-        "checkout_sha256": "ffef4b1dbdffbced5ff5d85df8b22502594d3cd3c1750b7e3414743bd8986640"
+        "checkout_sha256": "4565cefa9b7b6b08f6bec92403649d8a5a606a1152d75076e479da8afc0b0b2d"
       },
       {
         "path": "app.js",
-        "matches_checkout": false,
+        "matches_checkout": true,
         "remote_sha256": "b0d25b00f3b0cb2978d9d429cace728f683779a4128b1d25651b0fdcf85f5cdb",
-        "checkout_sha256": "c36ab6f9af0b3baed37bc5f4402747b2ac509e45bf1708a3ff0736818987d4d6"
+        "checkout_sha256": "b0d25b00f3b0cb2978d9d429cace728f683779a4128b1d25651b0fdcf85f5cdb"
       },
       {
         "path": "backend.js",
@@ -323,5 +323,6 @@
   },
   "passed": 40,
   "failed": 0,
-  "complete_variants": 4
+  "complete_variants": 4,
+  "test_script_sha256": "240b06273f046284807514133f38a1617ff56d09f4690f37fbf642f79e4cf1f3"
 }
