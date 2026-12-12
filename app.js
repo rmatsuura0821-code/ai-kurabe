@@ -888,6 +888,19 @@ document.addEventListener('click', e => {
   const card = b.closest('article.card');
   kdCopyDiag(b, (currentRun && (currentRun.items || []).find(x => x.card === card)) || null);
 });
+document.addEventListener('click', e => {
+  const b = e.target && e.target.closest ? e.target.closest('.lowretry') : null;
+  if (!b) return;
+  const card = b.closest('article.card');
+  const item = currentRun && (currentRun.items || []).find(x => x.card === card);
+  const u = item && turnsOf(item).find(t => { const el = EL.get(t); return el && el.body.contains(b); });
+  if (!u) return;
+  exclusiveOperation(async () => {
+    u._lowEffort = true;
+    try { await runOne(u, new AbortController().signal); } finally { delete u._lowEffort; }
+    if (currentRun) { await saveCurrent(); renderAfter(); }
+  }, []);
+});
 (function kdAddButton() {
   const st = $('#status');
   if (!st || document.getElementById('kdiagCopy')) return;
@@ -898,6 +911,17 @@ document.addEventListener('click', e => {
   b.addEventListener('click', () => kdCopyDiag(b, null));
   st.after(b);
 })();
+const OUT_LIMIT = /出力.{0,6}上限|上限.{0,10}トークン|max[_ ]?tokens|max_output|output (?:token )?limit|incomplete/i;
+function lowerEffort(p, o) {
+  const r = {...o};
+  if (p === 'gemini') { if (!r.level || r.level === 'XHIGH' || r.level === 'HIGH') r.level = 'MEDIUM'; return r; }
+  if (r.effort === undefined || r.effort === '' || r.effort === 'high') r.effort = 'medium'; else delete r.effort;
+  return r;
+}
+function lowRetryBtn(u) {
+  const hit = u.error && u.error !== '停止しました' && (OUT_LIMIT.test(u.error) || (u.usage && u.usage.out >= 100000));
+  return hit ? ' <button type="button" class="link lowretry" data-testid="button-retry-low-effort">努力レベルを下げて再実行</button>' : '';
+}
 const fmtSec = s => s >= 120 ? `${Math.floor(s / 60)}分${Math.round(s % 60)}秒` : `${s}秒`;
 function metaParts(u, item) {
   const parts = [];
@@ -919,7 +943,7 @@ function paintResult(u) {
     ? `<details class="thoughts"><summary>思考の要約（${u.thoughts.trim().length.toLocaleString()}文字）</summary><div>${md(u.thoughts.trim())}</div></details>` : '';
   html += u.text ? md(u.text) : '';
   if (u.pending) html += `<div class="pendbox"><span class="clock" aria-hidden="true"></span><span>バッチで処理中です（約半額）。結果は数分〜最大24時間後に届き、自動で表示されます。このページを閉じても大丈夫です。</span></div>`;
-  if (u.error) html += `<p class="err">${esc(u.error)} <button type="button" class="link errcopy" data-testid="button-copy-error">エラーをコピー</button></p>`;
+  if (u.error) html += `<p class="err">${esc(u.error)} <button type="button" class="link errcopy" data-testid="button-copy-error">エラーをコピー</button>${lowRetryBtn(u)}</p>`;
   if (u.notes && u.notes.length) html += `<p class="note">${u.notes.map(esc).join(' / ')}</p>`;
   if (u.sources && u.sources.length) {
     html += `<details class="srcs"><summary>参考にしたページ ${u.sources.length}件</summary><ol>` +
@@ -950,6 +974,7 @@ async function runOne(u, signal) {
   u.text = ''; u.error = null; u.notes = []; u.usage = null; u.seconds = null; u.thinking = false;
   u.searches = 0; u.sources = []; u.thoughts = ''; u._tp = 0; if (u.search == null) u.search = $('#searchToggle').checked;
   if (item.deep) u.search = true;
+  if (u._lowEffort) u.notes.push('努力レベルを下げて再実行しました');
   u.at = Date.now();
   u.opt = item.provider === 'gemini' && item.deep ? '' : optLabel(item.provider);
   body.innerHTML = `<span class="spin"></span> <span class="muted">${item.deep ? 'ディープリサーチ中…（数分〜数十分かかります）' : '回答中…'}</span>`;
@@ -959,7 +984,7 @@ async function runOne(u, signal) {
     const r = await fetch(API + '/api/ask', {method: 'POST', signal, credentials: 'same-origin',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({provider: item.provider, model: item.model, prompt: isSub ? u.sent : currentRun.prompt,
-        history: isSub ? historyFor(item, u) : [], search: u.search, deep: !!item.deep, bg: !!item.bg && !isSub, options: optionsFor(item.provider)})});
+        history: isSub ? historyFor(item, u) : [], search: u.search, deep: !!item.deep, bg: !!item.bg && !isSub, options: u._lowEffort ? lowerEffort(item.provider, optionsFor(item.provider)) : optionsFor(item.provider)})});
     if (!r.ok) { let m = `HTTP ${r.status}`; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = '';
