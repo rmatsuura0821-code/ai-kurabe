@@ -1,0 +1,27 @@
+name: Split app.js into readable parts
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/split-source.yml
+permissions:
+  contents: write
+concurrency:
+  group: split-source
+  cancel-in-progress: false
+jobs:
+  split:
+    if: github.repository == 'rmatsuura0821-code/ai-kurabe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Split app.js on line boundaries
+        run: |
+          mkdir -p dev/_src
+          split -C 35000 -d -a 1 app.js dev/_src/app.part
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add dev/_src
+          git commit -m 'Add readable copies of app.js (temporary)'
+          git push
